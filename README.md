@@ -8,9 +8,13 @@
 
 En çok taco ve kahveyi denedim. Diğer tarifleri deneyebilir, iki garsonun takıldığı düzenleri bildirebilir veya çevirileri gözden geçirebilirsin. [Sorun bildirirken](https://github.com/parzidev/parzisfriend/issues/new) tarif, bot görevleri, varsa harita kodu ve ne beklediğini yazman yeterli. Kod ve çeviri düzeltmeleri için pull request açabilirsin.
 
+İstersen [plateup@parzi.dev](mailto:plateup@parzi.dev) adresine de yazabilirsin.
+
 ## I need help testing and translating
 
 This is an open-source PlateUp! mod. I need help testing recipes beyond tacos and coffee, reproducing two-waiter delivery problems and reviewing translations. Please [open an issue](https://github.com/parzidev/parzisfriend/issues/new) with the recipe, bot roles, map seed if available, and what happened. Code and translation pull requests are welcome.
+
+You can also email me at [plateup@parzi.dev](mailto:plateup@parzi.dev).
 
 Subscribe on Steam or install the ZIP from Releases. Use one installation method. During preparation, press F1 for the team menu, F7 to add a bot and F8 to start or stop. The menu follows the game language. Click the language name in F1 to change it.
 
