@@ -13,7 +13,7 @@ using UnityEngine.InputSystem;
 namespace ChefBot
 {
     /// <summary>
-    /// The ChefBot: joins the game as a real extra player (through the game's own PlayerManager) and drives that player
+    /// The parzisfriend: joins the game as a real extra player (through the game's own PlayerManager) and drives that player
     /// with the same InputState a human would produce.  F8 = toggle bot, F9 = dump kitchen state to disk.
     /// </summary>
     public partial class ChefBotSystem : GenericSystemBase, IModSystem
@@ -37,18 +37,18 @@ namespace ChefBot
             Instance = this;
             playerQ = GetEntityQuery(typeof(CPlayer));
             applianceQ = GetEntityQuery(typeof(CAppliance), typeof(CPosition));
-            Debug.Log("[ChefBot] system initialised. F8 = start/stop bots, F1 = map, F9 = dump kitchen.");
+            Debug.Log("[parzisfriend] system initialised. F8 = start/stop bots, F1 = map, F9 = dump kitchen.");
         }
 
         static float Now => Time_.Now;
         static class Time_ { public static float Now => UnityEngine.Time.realtimeSinceStartup; }
 
-        public static void Log(string s) => Debug.Log("[ChefBot] " + s);
+        public static void Log(string s) => Debug.Log("[parzisfriend] " + s);
 
         protected override void OnUpdate()
         {
             try { Tick(); }
-            catch (Exception ex) { Debug.LogError("[ChefBot] exception: " + ex); }
+            catch (Exception ex) { Debug.LogError("[parzisfriend] exception: " + ex); }
         }
 
         void Tick()
@@ -56,10 +56,10 @@ namespace ChefBot
             if (!dumped && GameData.Main != null)
             {
                 dumped = true;
-                try { Dump.GameDataDump(); } catch (Exception e) { Debug.LogError("[ChefBot] dump failed " + e); }
-                try { WriteCookbook(); } catch (Exception e) { Debug.LogError("[ChefBot] cookbook failed " + e); }
-                try { WriteCosmetics(); } catch (Exception e) { Debug.LogError("[ChefBot] cosmetics dump failed " + e); }
-                try { LoadConfig(); } catch (Exception e) { Debug.LogError("[ChefBot] config failed " + e); }
+                try { Dump.GameDataDump(); } catch (Exception e) { Debug.LogError("[parzisfriend] dump failed " + e); }
+                try { WriteCookbook(); } catch (Exception e) { Debug.LogError("[parzisfriend] cookbook failed " + e); }
+                try { WriteCosmetics(); } catch (Exception e) { Debug.LogError("[parzisfriend] cosmetics dump failed " + e); }
+                try { LoadConfig(); } catch (Exception e) { Debug.LogError("[parzisfriend] config failed " + e); }
             }
 
             UpdateHud();
@@ -105,7 +105,7 @@ namespace ChefBot
                 catch (Exception ex)
                 {
                     a.Errors++;
-                    Debug.LogError("[ChefBot] " + a.Name + " exception: " + ex);
+                    Debug.LogError("[parzisfriend] " + a.Name + " exception: " + ex);
                     a.Brain = null; a.Body.Reset();
                     if (a.Errors > 30) { a.RemoveMe = true; Log(a.Name + " removed after too many errors"); }
                 }
@@ -126,7 +126,7 @@ namespace ChefBot
                 if (Now - lastClientWarn > 10f)
                 {
                     lastClientWarn = Now;
-                    Log("no kitchen simulation on this PC (you are probably a client in someone else's game). The bots must run on the HOST's PC - ask the host to install ChefBot and press F8.");
+                    Log("no kitchen simulation on this PC (you are probably a client in someone else's game). The bots must run on the HOST's PC - ask the host to install parzisfriend and press F8.");
                 }
                 a.Body.Reset();
                 return;

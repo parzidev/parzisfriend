@@ -1,6 +1,6 @@
 <div align="center">
 
-# PlateUp! ChefBot
+# PlateUp! parzisfriend
 
 **Extra chefs for PlateUp!: bots that join your restaurant as real players, cook from the game's own recipe data, serve and wash up.**
 
@@ -17,9 +17,9 @@ Add a cook, a server and a dishwasher, mark which counters are for what, and tel
 
 ## What it does
 
-ChefBot is a local mod. Each bot joins your game as an extra player and is driven with the same controller input a human produces: it walks, grabs, puts things down, holds the interact button to chop or wash, and presses ready-up at night. There is no memory hacking and no game file is changed.
+parzisfriend is a local mod. Each bot joins your game as an extra player and is driven with the same controller input a human produces: it walks, grabs, puts things down, holds the interact button to chop or wash, and presses ready-up at night. There is no memory hacking and no game file is changed.
 
-It does not have recipes hard-coded. At start-up it reads every item, process and appliance from the game's own data, works out how to make each dish in *your* kitchen, and writes the result to `cookbook.txt` so you can see what it knows.
+The bot reads recipes and appliances from the game and writes its plans to `cookbook.txt`. Automatic taco prep handles plain and cheese trays, ready ingredients from mixers and conveyors, and manual preparation. A cook can serve a single group at its table or use a buffet for shared demand. Marked output counters take priority.
 
 ### Roles
 
@@ -112,25 +112,25 @@ Item names are the game's own names: see `cookbook.txt` and `gamedata.txt`, and 
 
 ## Install
 
-### From a release
+### From the package
 
-Download `ChefBot-*.zip` from the [Releases](https://github.com/Jesse-Voo/plateup-chefbot/releases) page and extract it into your PlateUp! folder so you end up with `PlateUp\Mods\ChefBot\ChefBot.dll` (for a Steam install: `...\steamapps\common\PlateUp\PlateUp\Mods`).
+Extract `parzisfriend.zip` into the game's `Mods` folder. Keep only one copy of the mod active. Remove the previous `Mods\ChefBot` installation and keep the settings folder in AppData.
 
 ### From source
 
-You need the game, the [.NET SDK](https://dotnet.microsoft.com/download) and a Windows PC.
+On Windows, run the [.NET SDK](https://dotnet.microsoft.com/download) from this source directory with PlateUp! installed.
 
 ```powershell
-git clone https://github.com/Jesse-Voo/plateup-chefbot
-cd plateup-chefbot
 dotnet build -c Release
 ```
 
-The build references the game's own libraries and copies `ChefBot.dll` to `PlateUp\Mods\ChefBot\`. If PlateUp! is not in the default Steam folder, pass its path:
+The build references the game's own libraries and copies `parzisfriend.dll` to `PlateUp\Mods\parzisfriend\`. If PlateUp! is not in the default Steam folder, pass its path:
 
 ```powershell
 dotnet build -c Release -p:GameDir="D:\Games\steamapps\common\PlateUp\PlateUp"
 ```
+
+On macOS with CrossOver, run `CSC=/path/to/csc.exe ./build-crossover.sh` with Roslyn 4.8. The script builds `bin/Release/parzisfriend.dll` without installing it.
 
 Restart the game (mods only load at launch), open a restaurant, and press **F8** during the night phase. No other mod (KitchenLib or similar) is needed.
 

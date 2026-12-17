@@ -2,7 +2,7 @@
   <PropertyGroup>
     <TargetFramework>net472</TargetFramework>
     <LangVersion>9.0</LangVersion>
-    <AssemblyName>ChefBot</AssemblyName>
+    <AssemblyName>parzisfriend</AssemblyName>
     <RootNamespace>ChefBot</RootNamespace>
     <Nullable>disable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
@@ -12,7 +12,7 @@
     <PathMap>$(MSBuildProjectDirectory)=C:\src\ChefBot</PathMap>
     <GameDir Condition="'$(GameDir)' == ''">C:\Program Files (x86)\Steam\steamapps\common\PlateUp\PlateUp</GameDir>
     <Managed>$(GameDir)\PlateUp_Data\Managed</Managed>
-    <ModOut>$(GameDir)\Mods\ChefBot</ModOut>
+    <ModOut>$(GameDir)\Mods\parzisfriend</ModOut>
     <ImplicitUsings>disable</ImplicitUsings>
     <NoWarn>CS0649;CS0169;CS0414;CS8981</NoWarn>
   </PropertyGroup>
@@ -23,11 +23,14 @@
     <Reference Include="$(Managed)\UnityEngine*.dll" Private="false" />
     <Reference Include="$(Managed)\MessagePack*.dll" Private="false" />
     <Reference Include="$(Managed)\Utility.dll" Private="false" />
-    <Reference Include="$(Managed)\HueyCore.dll" Private="false" />
+    <Reference Include="$(Managed)\Huey.Game.dll" Private="false" Condition="Exists('$(Managed)\Huey.Game.dll')" />
     <Reference Include="$(Managed)\Sirenix*.dll" Private="false" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Remove="tests/**/*.cs" />
   </ItemGroup>
   <Target Name="CopyToMods" AfterTargets="Build">
     <MakeDir Directories="$(ModOut)" />
-    <Copy SourceFiles="$(OutputPath)ChefBot.dll;$(OutputPath)ChefBot.pdb" DestinationFolder="$(ModOut)" ContinueOnError="true" />
+    <Copy SourceFiles="$(OutputPath)parzisfriend.dll;$(OutputPath)parzisfriend.pdb" DestinationFolder="$(ModOut)" ContinueOnError="true" />
   </Target>
 </Project>

@@ -240,7 +240,7 @@ namespace ChefBot
         public void Save()
         {
             var sb = new StringBuilder();
-            sb.AppendLine("# ChefBot settings. Edit this file, then press F2 in the game to reload it.");
+            sb.AppendLine("# parzisfriend settings. Edit this file, then press F2 in the game to reload it.");
             sb.AppendLine();
             sb.AppendLine("# players: how many players (you + friends + bots) a restaurant holds. The game's own limit is 4; 4-16 allowed.");
             sb.AppendLine("max_players = " + MaxPlayers);

@@ -123,7 +123,7 @@ namespace ChefBot
                 sb.AppendLine();
             }
             File.WriteAllText(Path.Combine(Dir, "gamedata.txt"), sb.ToString());
-            Debug.Log("[ChefBot] wrote gamedata.txt (" + sb.Length + " chars) to " + Dir);
+            Debug.Log("[parzisfriend] wrote gamedata.txt (" + sb.Length + " chars) to " + Dir);
         }
 
         public static void KitchenDump(EntityManager em)
@@ -175,6 +175,23 @@ namespace ChefBot
                 }
             hq.Dispose();
 
+            sb.AppendLine("=== TACO SERVICE TABLE LINKS / VISIBLE ORDERS");
+            using (var tq = em.CreateEntityQuery(typeof(CPartOfTableSet)))
+            using (var tables = tq.ToEntityArray(Allocator.TempJob))
+                foreach (var table in tables)
+                    sb.AppendLine($"TABLE e={table.Index} set={em.GetComponentData<CPartOfTableSet>(table).TableSet.Index}");
+            using (var dq = em.CreateEntityQuery(typeof(CDisplayedItem)))
+            using (var groups = dq.ToEntityArray(Allocator.TempJob))
+                foreach (var group in groups)
+                {
+                    var display = em.GetBuffer<CDisplayedItem>(group);
+                    var table = em.HasComponent<CAssignedTable>(group) ? em.GetComponentData<CAssignedTable>(group).Table.Index : -1;
+                    var start = em.HasComponent<CPatience>(group) ? em.GetComponentData<CPatience>(group).StartTime : -1;
+                    sb.AppendLine($"VISIBLE group={group.Index} table={table} start={start} awaiting={em.HasComponent<CGroupAwaitingOrder>(group)}");
+                    for (int i = 0; i < display.Length; i++)
+                        sb.AppendLine($"DISPLAY item={display[i].ItemID} complete={display[i].IsComplete} extra={display[i].ExtraID} showExtra={display[i].ShowExtra} tablePos={display[i].TablePosition}");
+                }
+
             sb.AppendLine("=== GROUPS WITH ORDERS");
             var gq = em.CreateEntityQuery(typeof(CWaitingForItem));
             using (var ents = gq.ToEntityArray(Allocator.TempJob))
@@ -182,14 +199,16 @@ namespace ChefBot
                 {
                     var buf = em.GetBuffer<CWaitingForItem>(e);
                     var parts = new List<string>();
+                    if (em.HasComponent<CHasItemCollectionIndicator>(e)) sb.AppendLine($"INDICATOR group={e.Index} entity={em.GetComponentData<CHasItemCollectionIndicator>(e).Indicator.Index}");
+                    if (em.HasComponent<CAssignedTable>(e)) sb.AppendLine($"ASSIGNED group={e.Index} table={em.GetComponentData<CAssignedTable>(e).Table.Index}");
                     for (int i = 0; i < buf.Length; i++)
-                        parts.Add($"{Name(buf[i].ItemID)} sat={buf[i].Satisfied} member={buf[i].MemberIndex} side={buf[i].IsSide} extra={Name(buf[i].Extra)}");
+                        parts.Add($"{Name(buf[i].ItemID)} sat={buf[i].Satisfied} member={buf[i].MemberIndex} side={buf[i].IsSide} extra={Name(buf[i].Extra)} item={DescribeItem(em, buf[i].Item)}");
                     sb.AppendLine($"GROUP e={e.Index} orders=[{string.Join("; ", parts)}] comps=[{Comps(em, e)}]");
                 }
             gq.Dispose();
 
             File.WriteAllText(Path.Combine(Dir, "kitchen.txt"), sb.ToString());
-            Debug.Log("[ChefBot] wrote kitchen.txt to " + Dir);
+            Debug.Log("[parzisfriend] wrote kitchen.txt to " + Dir);
         }
 
         public static string DescribeItem(EntityManager em, Entity item)

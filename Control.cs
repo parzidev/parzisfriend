@@ -29,7 +29,7 @@ namespace ChefBot
         void EnsureHud()
         {
             if (hudGo != null) return;
-            hudGo = new GameObject("ChefBotHud");
+            hudGo = new GameObject("parzisfriendHud");
             UnityEngine.Object.DontDestroyOnLoad(hudGo);
             hudGo.AddComponent<ChefBotHud>();
             hudGo.AddComponent<ChefBotMapUi>();
@@ -316,7 +316,7 @@ namespace ChefBot
             if (!ChefBotHud.Show) return;
             var lines = new List<string>
             {
-                "ChefBot " + (enabled ? "ON" : "OFF") + "  |  " + agents.Count + " bot(s)  |  marking for: " + (cfgLoaded ? (CurrentMarkTarget() == "*" ? "any product" : CurrentMarkTarget()) : "-"),
+                "parzisfriend " + (enabled ? "ON" : "OFF") + "  |  " + agents.Count + " bot(s)  |  marking for: " + (cfgLoaded ? (CurrentMarkTarget() == "*" ? "any product" : CurrentMarkTarget()) : "-"),
                 "F1 MAP   F8 start/stop   F7 add bot   F5 mark OUTPUT counter   F6 mark STASH counter   F3 next product   F4 clear marks   F2 reload config",
             };
             foreach (var ag in agents) lines.Add(ag.Name + ": " + (string.IsNullOrEmpty(ag.Status) ? "-" : ag.Status));
@@ -421,7 +421,28 @@ namespace ChefBot
             R = false;
             Snapshot();
             bool waitingOnSomething = false;
-            foreach (var e in BuildPrepList())
+            var prepList = BuildPrepList();
+            bool automaticTacos = prepList.Any(e => e.MenuItem == TacoPrep.Individual);
+            var tacoOrders = automaticTacos ? TacoServiceOrders()
+                .Select(o => TacoPrep.WantsCheese(o.Comps ?? new List<int>(), o.ExtraId)).Distinct().ToList() : new List<bool>();
+            if (automaticTacos)
+            {
+                foreach (var step in ReclaimTacoBuffet(tacoOrders.Count == 1 ? (bool?)tacoOrders[0] : null, RawName(TacoPrep.Tray))) yield return step;
+                if (R || MyHeld() != Entity.Null) yield break;
+                if (tacoOrders.Count > 0)
+                {
+                    // Unrequested stock must not occupy the only buffet while an order is waiting.
+                    prepList = prepList.Where(e => e.MenuItem != TacoPrep.Individual || tacoOrders.Contains(e.Extras.Contains(TacoPrep.Cheese)))
+                        .OrderBy(e => e.MenuItem == TacoPrep.Individual ? tacoOrders.IndexOf(e.Extras.Contains(TacoPrep.Cheese)) : int.MaxValue).ToList();
+                }
+            }
+            // Present either stocked variety before starting a missing variety.
+            foreach (var ready in prepList.Where(e => e.MenuItem == TacoPrep.Individual && e.Item == TacoPrep.Tray))
+            {
+                foreach (var step in PresentTacoTray(ready.Name, ready.Extras.Contains(TacoPrep.Cheese))) yield return step;
+                if (R || MyHeld() != Entity.Null) yield break;
+            }
+            foreach (var e in prepList)
             {
                 int key = e.Item * 31 + e.Extras.Aggregate(7, (h, x) => h * 17 + x);
                 if (failUntil.TryGetValue(key, out float until) && Now < until) { waitingOnSomething = true; continue; }
@@ -435,7 +456,11 @@ namespace ChefBot
                 foreach (int x in e.Extras) ban.ExceptWith(ToppingForms(x));
                 banToppings = ban;
 
-                int stock = Appls.Count(a => a.HeldId == e.Item && LooseOk(a) && e.Extras.All(x => ItemHasTopping(a.Held, x)));
+                bool autoTaco = e.MenuItem == TacoPrep.Individual && e.Item == TacoPrep.Tray;
+                bool needsTacoDestination = autoTaco && TacoDestination(e.Name, e.Extras.Contains(TacoPrep.Cheese), out _) != Entity.Null;
+                int stock = Appls.Count(a => autoTaco
+                    ? (!a.IsTable || (!needsTacoDestination && TacoTableNeeded(a, e.Extras.Contains(TacoPrep.Cheese)))) && a.HeldId == TacoPrep.Tray && TacoPrep.MatchesVariant(a.HeldId, TacoComponents(a.Held), e.Extras.Contains(TacoPrep.Cheese))
+                    : a.HeldId == e.Item && LooseOk(a) && e.Extras.All(x => ItemHasTopping(a.Held, x)));
                 if (stock >= e.Want) continue;
 
                 var fresh = Clone(Plan(e.Item, new HashSet<int>(), 0, noLoose: true));
@@ -451,6 +476,7 @@ namespace ChefBot
                 // is there somewhere to put the result?
                 var pts = NodePositions(fresh); pts.Add(MyPos);
                 var outSpot = BestOutput(e.Name, pts, out bool anyConfigured);
+                if (autoTaco) outSpot = TacoDestination(e.Name, e.Extras.Contains(TacoPrep.Cheese), out anyConfigured);
                 if (outSpot == Entity.Null)
                 {
                     if (anyConfigured && !cfg.OutputFallback)
@@ -459,7 +485,7 @@ namespace ChefBot
                         if (Now - lastPrepLog > 15f) { lastPrepLog = Now; Log(Status); }
                         yield break;
                     }
-                    if (FreeStashCount() < 2)
+                    if (FreeStashCount() < 2 && !(e.Item == TacoPrep.Tray && ReusableTacoCounter(fresh) != null))
                     {
                         Status = "Waiting: no free counter for " + e.Name;
                         if (Now - lastPrepLog > 15f) { lastPrepLog = Now; Log(Status + " (clear a counter or mark OUTPUT counters with F5)"); }
@@ -478,8 +504,21 @@ namespace ChefBot
                     if (!R) { failUntil[key] = Now + 20f; Reserved.Clear(); yield break; }
                     if (outSpot != Entity.Null) Reserved.Remove(outSpot);
                     Snapshot();
-                    var spot = BestOutput(e.Name, NodePositions(fresh).Concat(new[] { MyPos }), out _);
-                    if (spot == Entity.Null) spot = BestStash(NodePositions(fresh).Concat(new[] { MyPos }));
+                    var spot = BestOutput(e.Name, NodePositions(fresh).Concat(new[] { MyPos }), out bool configuredNow);
+                    if (spot == Entity.Null && configuredNow && !cfg.OutputFallback)
+                    {
+                        Log("PREP failed: configured output occupied for " + e.Name);
+                        failUntil[key] = Now + 20f;
+                        Reserved.Clear();
+                        var parking = Appls.FirstOrDefault(a => IsStash(a) && !EntityManager.HasComponent<CProvidesBuffet>(a.E)
+                            && a.Held == Entity.Null && !cfg.AllOutputCells.Contains(Nav.Cell(a.Pos)) && Reachable(a));
+                        if (parking != null)
+                            foreach (var step in PutOn(parking.E)) yield return step;
+                        R = false;
+                        yield break;
+                    }
+                    if (autoTaco) spot = TacoDestination(e.Name, e.Extras.Contains(TacoPrep.Cheese), out configuredNow);
+                    if (spot == Entity.Null) spot = e.Item == TacoPrep.Tray ? FreeTacoCounter() : BestStash(NodePositions(fresh).Concat(new[] { MyPos }));
                     if (spot == Entity.Null) { foreach (var _ in DropHeld()) yield return 0; Reserved.Clear(); yield break; }
                     foreach (var _ in PutOn(spot)) yield return 0;
                     Reserved.Clear();

@@ -87,7 +87,7 @@ namespace ChefBot
 
             var win = new Rect(Screen.width * 0.04f, Screen.height * 0.06f, Screen.width * 0.92f, Screen.height * 0.88f);
             Fill(win, new Color(0.08f, 0.08f, 0.1f, 0.96f));
-            GUI.Label(new Rect(win.x + 12, win.y + 6, 600, 26), "ChefBot map   -   click a counter to mark it   (F1 closes)", bold);
+            GUI.Label(new Rect(win.x + 12, win.y + 6, 600, 26), "parzisfriend map   -   click a counter to mark it   (F1 closes)", bold);
 
             var panel = new Rect(win.xMax - 360, win.y + 40, 350, win.height - 50);
             var mapR = new Rect(win.x + 10, win.y + 40, win.width - 390, win.height - 90);

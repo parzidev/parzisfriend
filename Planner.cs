@@ -146,6 +146,7 @@ namespace ChefBot
 
         bool LooseOk(Appl a)
         {
+            if (a.HeldId == TacoPrep.Tray && !TacoPrep.IsComplete(a.HeldId, TacoComponents(a.Held))) return false;
             if (banToppings.Count == 0 || a.Held == Entity.Null || !EntityManager.HasComponent<CItem>(a.Held)) return true;
             var il = EntityManager.GetComponentData<CItem>(a.Held).Items;
             for (int i = 0; i < il.Count; i++) if (banToppings.Contains(il[i])) return false;

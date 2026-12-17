@@ -248,6 +248,11 @@ namespace ChefBot
 
                 case NK.Compose:
                 {
+                    if (n.Item == TacoPrep.Tray)
+                    {
+                        foreach (var step in MakeTacoTray(n, depth)) yield return step;
+                        yield break;
+                    }
                     // 1) make sure the bulk items we will slice from exist (they take longest, so start them first)
                     for (int i = 1; i < n.Parts.Count; i++)
                         if (n.Parts[i].Kind == NK.Split)
@@ -517,6 +522,14 @@ namespace ChefBot
         {
             var res = new List<PrepT>();
             var root = Plan(menuItem, new HashSet<int>(), 0, noLoose: true);
+            if (root != null && root.Kind == NK.Split && menuItem == TacoPrep.Individual && root.Child.Item == TacoPrep.Tray)
+            {
+                res.Add(new PrepT { item = TacoPrep.Tray, want = 1, why = "taco tray", extras = new List<int>() });
+                var tacoAvail = AvailableIngredientsFor(menuItem);
+                if ((all || AvailMatches2(tacoAvail, TacoPrep.Cheese) || Appls.Any(a => a.HeldId == TacoPrep.Cheese && Reachable(a))) && Plan(TacoPrep.Cheese, new HashSet<int>(), 0) != null)
+                    res.Add(new PrepT { item = TacoPrep.Tray, want = 1, why = "cheese taco tray", extras = new List<int> { TacoPrep.Cheese } });
+                return res;
+            }
             if (root == null || root.Kind != NK.Compose || !Data.TryGet<ItemGroup>(menuItem, out var g)) return res;
 
             var containers = new HashSet<int>();
