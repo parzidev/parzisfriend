@@ -253,12 +253,12 @@ namespace ChefBot
             {
                 var res = new List<ItemOption>();
                 text = (text ?? "").Trim();
-                if (text.Length >= 2 && GameData.Main != null && HasSingleton<SLayout>())
+                if (text.Length >= 1 && GameData.Main != null && HasSingleton<SLayout>())
                 {
                     BuildIndexes();
                     Snapshot();
                     banToppings.Clear();
-                    foreach (var it in allItems.Where(i => i.name.IndexOf(text, StringComparison.OrdinalIgnoreCase) >= 0).OrderBy(i => i.name).Take(14))
+                    foreach (var it in allItems.Where(i => (i.name.IndexOf(text, StringComparison.OrdinalIgnoreCase) >= 0 || UiLanguage.Item(i.name).IndexOf(text, StringComparison.CurrentCultureIgnoreCase) >= 0)).OrderBy(i => UiLanguage.Item(i.name)).Take(14))
                     {
                         bool ok = Plan(it.ID, new HashSet<int>(), 0, noLoose: true) != null;
                         string note = ok ? "" : (it.DedicatedProvider != null ? "needs a " + it.DedicatedProvider.name : "cannot be made in this kitchen yet");
@@ -316,20 +316,23 @@ namespace ChefBot
             if (!ChefBotHud.Show) return;
             var lines = new List<string>
             {
-                "parzisfriend " + (enabled ? "ON" : "OFF") + "  |  " + agents.Count + " bot(s)  |  marking for: " + (cfgLoaded ? (CurrentMarkTarget() == "*" ? "any product" : CurrentMarkTarget()) : "-"),
-                "F1 MAP   F8 start/stop   F7 add bot   F5 mark OUTPUT counter   F6 mark STASH counter   F3 next product   F4 clear marks   F2 reload config",
+                "parzisfriend  ·  " + (enabled ? UiText.T("Çalışıyor") : UiText.T("Durdu")) + "  ·  " + agents.Count + " bot",
+                "F1 " + UiText.T("Ekip") + "   ·   F8 ▶/■   ·   F7 +",
             };
-            foreach (var ag in agents) lines.Add(ag.Name + ": " + (string.IsNullOrEmpty(ag.Status) ? "-" : ag.Status));
-            if (!string.IsNullOrEmpty(Status)) lines.Add(Status);
-            foreach (var p in cfg.Problems.Take(3)) lines.Add("config: " + p);
+            if (!string.IsNullOrEmpty(Status) && !agents.Any(ag => ag.Status == Status)) lines.Add(ChefBotMapUi.StatusText(Status));
+            foreach (var p in cfg.Problems.Take(3)) lines.Add(UiText.T("Ayar: ") + p);
+            foreach (var ag in agents)
+            {
+                lines.Add(ChefBotMapUi.BotName(ag) + " · " + ChefBotMapUi.StatusText(ag.Status));
+            }
             ChefBotHud.Lines = lines;
 
             var marks = new List<ChefBotHud.Marker>();
             foreach (var kv in cfg.Outputs)
                 foreach (var c in kv.Value)
-                    marks.Add(new ChefBotHud.Marker { World = new Vector3(c.x, 1.1f, c.y), Text = "OUT " + (kv.Key == "*" ? "any" : kv.Key.Length > 12 ? kv.Key.Substring(0, 12) : kv.Key), Colour = new Color(0.2f, 0.8f, 0.3f, 0.9f) });
+                    marks.Add(new ChefBotHud.Marker { World = new Vector3(c.x, 1.1f, c.y), Text = UiText.T("Çıkış") + " " + (kv.Key == "*" ? UiText.T("Tümü") : UiLanguage.Item(kv.Key)), Colour = new Color(0.216f, 0.396f, 0.31f, 1f) });
             foreach (var c in cfg.Stash)
-                marks.Add(new ChefBotHud.Marker { World = new Vector3(c.x, 1.1f, c.y), Text = "STASH", Colour = new Color(0.2f, 0.6f, 0.9f, 0.9f) });
+                marks.Add(new ChefBotHud.Marker { World = new Vector3(c.x, 1.1f, c.y), Text = UiText.T("Depo"), Colour = new Color(0.65f, 0.25f, 0.18f, 1f) });
             ChefBotHud.Markers = marks;
         }
 
@@ -409,24 +412,67 @@ namespace ChefBot
                 foreach (var m in mine) list.Add(new PrepEntry { Item = m.Item, Extras = m.Extras, Want = m.Count, Why = "your list", Name = m.ItemName });
                 return list;
             }
-            foreach (int menuItem in MenuItems())
+            foreach (int menuItem in MenuItems().Where(OwnsAutomaticMeal))
                 foreach (var t in PrepTargets(menuItem))
                     list.Add(new PrepEntry { Item = t.item, Extras = t.extras ?? new List<int>(), Want = t.want, Why = t.why, MenuItem = menuItem, Name = RawName(t.item) });
             return list;
         }
 
         /// <summary>Quietly keep things stocked, in the order of your list. The humans plate and serve.</summary>
+        string lastTacoPlan;
+
+        // Spare portions must never raise
+        // the customer's demand or delay a delivery that is already possible.
+        Entity PlainStockCounter()
+        {
+            if (!ServerOnDuty() || ManualTacoService() || ServerCounterRequested() || WaiterReturningEmpty()
+                || !Appls.Any(a => EntityManager.HasComponent<CItemProvider>(a.E) && LiveTacoTraySource(a)))
+                return Entity.Null;
+            var orders = TacoServiceOrders();
+            if (orders.Any(o => TacoPrep.WantsCheese(o.Comps, o.ExtraId))) return Entity.Null;
+            int ready = TacoStock(false) + ServedTacoPortions(orders, false);
+            int needed = orders.Count == 0 ? TacoPrep.PortionsPerTray : orders.Count;
+            if (ready < needed || ready - needed >= SpareTacoPortions()) return Entity.Null;
+            var shared = SharedTacoPrepCounter();
+            if (shared != Entity.Null) return shared;
+            var passes = Appls.Where(a => IsServiceCounter(a) && !IsReturnCounter(a) && WaiterCanReach(a)).ToList();
+            if (passes.Count == 0) return Entity.Null;
+            return Appls.Where(a => IsStash(a) && !a.IsTable && !ServerBuffet(a) && !IsServiceCounter(a)
+                    && HeldBy(a.E) == Entity.Null && !Reserved.Contains(a.E)
+                    && !cfg.AllOutputCells.Contains(Nav.Cell(a.Pos)) && Reachable(a))
+                .OrderBy(TacoPrepWalkCost).ThenBy(a => passes.Min(p => (p.Pos - a.Pos).sqrMagnitude)).ThenBy(TacoCounterDistance)
+                .FirstOrDefault(a => GoPath(new HashSet<Vector2Int>(nav.StandingCells(a.Pos))) != null)?.E ?? Entity.Null;
+        }
+
         IEnumerable<int> DoPrep()
         {
             R = false;
             Snapshot();
             bool waitingOnSomething = false;
+            tacoSwapBlocked = false;
+            bool cookOnly = cur != null && cur.Role == BotRole.Cook;
             var prepList = BuildPrepList();
             bool automaticTacos = prepList.Any(e => e.MenuItem == TacoPrep.Individual);
-            var tacoOrders = automaticTacos ? TacoServiceOrders()
-                .Select(o => TacoPrep.WantsCheese(o.Comps ?? new List<int>(), o.ExtraId)).Distinct().ToList() : new List<bool>();
+            bool plainMenu = automaticTacos && !prepList.Any(e => e.MenuItem == TacoPrep.Individual
+                && e.Extras.Contains(TacoPrep.Cheese));
+            var waitingTacos = automaticTacos ? TacoServiceOrders() : new List<Order>();
+            var tacoOrders = waitingTacos
+                .Select(o => TacoPrep.WantsCheese(o.Comps ?? new List<int>(), o.ExtraId)).Distinct().ToList();
             if (automaticTacos)
             {
+                if (cookOnly && serverNeedsCounter != Entity.Null)
+                {
+                    // Serve a fully covered order before carrying leftovers back
+                    // into the kitchen. Leave the pass available for the return.
+                    if (tacoOrders.Count == 1 && ServerOnDuty())
+                    {
+                        foreach (var step in PresentTacoTray(RawName(TacoPrep.Tray), tacoOrders[0], buffetOnly: true))
+                            yield return step;
+                        if (R || MyHeld() != Entity.Null) yield break;
+                    }
+                    foreach (var step in MakeRoomForServer()) yield return step;
+                    if (R || MyHeld() != Entity.Null) yield break;
+                }
                 foreach (var step in ReclaimTacoBuffet(tacoOrders.Count == 1 ? (bool?)tacoOrders[0] : null, RawName(TacoPrep.Tray))) yield return step;
                 if (R || MyHeld() != Entity.Null) yield break;
                 if (tacoOrders.Count > 0)
@@ -436,18 +482,68 @@ namespace ChefBot
                         .OrderBy(e => e.MenuItem == TacoPrep.Individual ? tacoOrders.IndexOf(e.Extras.Contains(TacoPrep.Cheese)) : int.MaxValue).ToList();
                 }
             }
+            Dictionary<bool, int> tacoPortions = null;
+            PortionPlan<bool> tacoPlan = null;
+            if (automaticTacos && cookOnly)
+            {
+                tacoPortions = new Dictionary<bool, int> {
+                    { false, TacoStock(false) + ServedTacoPortions(waitingTacos, false) },
+                    { true, TacoStock(true) + ServedTacoPortions(waitingTacos, true) }
+                };
+                foreach (var entry in prepList.Where(e => e.MenuItem == TacoPrep.Individual))
+                {
+                    bool cheese = entry.Extras.Contains(TacoPrep.Cheese);
+                    entry.Want = waitingTacos.Count == 0 ? TacoPreparationTarget(cheese)
+                        : waitingTacos.Count(o => TacoPrep.WantsCheese(o.Comps, o.ExtraId) == cheese);
+                }
+                tacoPlan = new PortionPlan<bool>();
+                foreach (var entry in prepList.Where(e => e.MenuItem == TacoPrep.Individual))
+                {
+                    bool cheese = entry.Extras.Contains(TacoPrep.Cheese);
+                    tacoPlan.Demand(cheese, entry.Want);
+                    tacoPlan.Supply(cheese, tacoPortions[cheese]);
+                }
+                var groups = waitingTacos.Select(o => o.Group).Distinct().ToList();
+                var portions = tacoPortions;
+                bool plainBeforeUpgrade = TacoTrayCapacity() == 1 && tacoPlan.Needed(false) > 0 && tacoPlan.Needed(true) > 0;
+                // Supply the earliest waiting group first; cover a missing variety
+                // before building another tray of an available variety.
+                prepList = prepList.OrderBy(e => e.MenuItem == TacoPrep.Individual
+                    ? groups.IndexOf(waitingTacos.FirstOrDefault(o => TacoPrep.WantsCheese(o.Comps, o.ExtraId) == e.Extras.Contains(TacoPrep.Cheese)).Group) : int.MaxValue)
+                    .ThenBy(e => plainBeforeUpgrade && e.MenuItem == TacoPrep.Individual && e.Extras.Contains(TacoPrep.Cheese) ? 1 : 0)
+                    .ThenBy(e => e.MenuItem == TacoPrep.Individual && portions[e.Extras.Contains(TacoPrep.Cheese)] == 0 ? 0 : 1)
+                    .ThenByDescending(e => e.MenuItem == TacoPrep.Individual ? e.Want : 0)
+                    .ThenBy(e => e.MenuItem == TacoPrep.Individual ? tacoOrders.IndexOf(e.Extras.Contains(TacoPrep.Cheese)) : int.MaxValue).ToList();
+                string plan = string.Join(", ", prepList.Where(e => e.MenuItem == TacoPrep.Individual).Select(e =>
+                    (e.Extras.Contains(TacoPrep.Cheese) ? "cheese" : "plain") + " demand=" + e.Want
+                    + " portions=" + portions[e.Extras.Contains(TacoPrep.Cheese)]
+                    + " make=" + TacoPrep.TraysNeeded(e.Want, portions[e.Extras.Contains(TacoPrep.Cheese)])));
+                if (plan != lastTacoPlan) { lastTacoPlan = plan; Log("TACO plan " + plan); }
+            }
             // Present either stocked variety before starting a missing variety.
             foreach (var ready in prepList.Where(e => e.MenuItem == TacoPrep.Individual && e.Item == TacoPrep.Tray))
             {
                 foreach (var step in PresentTacoTray(ready.Name, ready.Extras.Contains(TacoPrep.Cheese))) yield return step;
                 if (R || MyHeld() != Entity.Null) yield break;
             }
+            // Return loose empties only when no requested taco variety is missing.
+            if (automaticTacos && !tacoOrders.Any(cheese => TacoStock(cheese) + ServedTacoPortions(waitingTacos, cheese)
+                < waitingTacos.Count(o => TacoPrep.WantsCheese(o.Comps, o.ExtraId) == cheese)))
+            {
+                foreach (var step in ReturnLooseTacoTray()) yield return step;
+                if (R || MyHeld() != Entity.Null) yield break;
+            }
             foreach (var e in prepList)
             {
+                if (e.MenuItem != 0 && !OwnsAutomaticMeal(e.MenuItem)) continue;
                 int key = e.Item * 31 + e.Extras.Aggregate(7, (h, x) => h * 17 + x);
                 if (failUntil.TryGetValue(key, out float until) && Now < until) { waitingOnSomething = true; continue; }
                 string claimKey = "prep:" + key;
-                if (ClaimedByOther(claimKey)) { waitingOnSomething = true; continue; }
+                string automaticKey = cookOnly && e.MenuItem != 0 && e.MenuItem != TacoPrep.Individual
+                    ? AutomaticMealClaim(e.MenuItem) : null;
+                if (ClaimedByOther(claimKey) || (automaticKey != null && ClaimedByOther(automaticKey))
+                    || (plainMenu && e.MenuItem == TacoPrep.Individual && ClaimedByOther("taco:plain-reserve")))
+                { waitingOnSomething = true; continue; }
 
                 // which toppings must NOT be in stock items of this kind (plain pizza must not contain salami ...)
                 banToppings.Clear();
@@ -457,21 +553,35 @@ namespace ChefBot
                 banToppings = ban;
 
                 bool autoTaco = e.MenuItem == TacoPrep.Individual && e.Item == TacoPrep.Tray;
-                bool needsTacoDestination = autoTaco && TacoDestination(e.Name, e.Extras.Contains(TacoPrep.Cheese), out _) != Entity.Null;
-                int stock = Appls.Count(a => autoTaco
-                    ? (!a.IsTable || (!needsTacoDestination && TacoTableNeeded(a, e.Extras.Contains(TacoPrep.Cheese)))) && a.HeldId == TacoPrep.Tray && TacoPrep.MatchesVariant(a.HeldId, TacoComponents(a.Held), e.Extras.Contains(TacoPrep.Cheese))
-                    : a.HeldId == e.Item && LooseOk(a) && e.Extras.All(x => ItemHasTopping(a.Held, x)));
-                if (stock >= e.Want) continue;
+                bool needsTacoDestination = autoTaco && !cookOnly && TacoDestination(e.Name, e.Extras.Contains(TacoPrep.Cheese), out _) != Entity.Null;
+                int stock = autoTaco && cookOnly ? tacoPortions[e.Extras.Contains(TacoPrep.Cheese)] : Appls.Count(a => autoTaco
+                    ? (!a.IsTable || (!cookOnly && !needsTacoDestination && TacoTableNeeded(a, e.Extras.Contains(TacoPrep.Cheese)))) && a.HeldId == TacoPrep.Tray && TacoPrep.MatchesVariant(a.HeldId, TacoComponents(a.Held), e.Extras.Contains(TacoPrep.Cheese))
+                    : (!cookOnly || !a.IsTable) && a.HeldId == e.Item && LooseOk(a) && e.Extras.All(x => ItemHasTopping(a.Held, x)));
+                if (autoTaco && cookOnly ? tacoPlan.Batches(e.Extras.Contains(TacoPrep.Cheese), TacoPrep.PortionsPerTray) == 0 : stock >= e.Want) continue;
 
-                var fresh = Clone(Plan(e.Item, new HashSet<int>(), 0, noLoose: true));
-                if (fresh == null) { if (Now - lastPrepLog > 30f) { lastPrepLog = Now; Log("cannot make " + e.Name + " in this kitchen"); } continue; }
+                if (autoTaco && cookOnly && waitingTacos.Count > 0)
+                {
+                    bool cheese = e.Extras.Contains(TacoPrep.Cheese);
+                    var live = TacoServiceOrders();
+                    int needed = live.Count(o => TacoPrep.WantsCheese(o.Comps, o.ExtraId) == cheese);
+                    int available = TacoStock(cheese) + ServedTacoPortions(live, cheese);
+                    if (available >= needed || AwaitTacoPickup(cheese, needed, available, live)) continue;
+                }
+
+                var upgradeRecipe = new Node { Kind = NK.Compose, Item = TacoPrep.Tray,
+                    Parts = new List<Node> { new Node { Item = TacoPrep.Cheese } } };
+                bool upgradeOnly = autoTaco && e.Extras.Count == 1 && e.Extras.Contains(TacoPrep.Cheese)
+                    && UpgradeableTacoCounter(upgradeRecipe) != null;
+                var fresh = upgradeOnly ? upgradeRecipe : Clone(Plan(e.Item, new HashSet<int>(), 0, noLoose: true));
+                if (fresh == null && autoTaco && cookOnly) fresh = PlainTacoRecipe();
+                if (fresh == null) { waitingOnSomething = true; if (Now - lastPrepLog > 30f) { lastPrepLog = Now; Log("cannot make " + e.Name + " in this kitchen"); } continue; }
                 bool extrasOk = true;
                 foreach (int x in e.Extras)
                 {
                     if (Closure(fresh).Contains(x)) continue;
                     if (!AddExtra(fresh, x)) { Log($"cannot add {RawName(x)} to {e.Name}"); extrasOk = false; }
                 }
-                if (!extrasOk) { failUntil[key] = Now + 60f; continue; }
+                if (!extrasOk) { failUntil[key] = Now + (autoTaco ? 2f : 60f); continue; }
 
                 // is there somewhere to put the result?
                 var pts = NodePositions(fresh); pts.Add(MyPos);
@@ -479,13 +589,20 @@ namespace ChefBot
                 if (autoTaco) outSpot = TacoDestination(e.Name, e.Extras.Contains(TacoPrep.Cheese), out anyConfigured);
                 if (outSpot == Entity.Null)
                 {
-                    if (anyConfigured && !cfg.OutputFallback)
+                    if (autoTaco && cookOnly && FreeStashCount() <= 1 && ReusableTacoCounter(fresh) == null && UpgradeableTacoCounter(fresh) == null
+                        && Appls.Any(a => a.Id == TacoPrep.Buffet && a.Held != Entity.Null)
+                        && !(tacoOrders.Count == 1 && stock == 0))
+                    {
+                        waitingOnSomething = true;
+                        continue;
+                    }
+                    if (anyConfigured && !cfg.OutputFallback && !cookOnly)
                     {
                         Status = "Waiting: output counters for " + e.Name + " are full";
                         if (Now - lastPrepLog > 15f) { lastPrepLog = Now; Log(Status); }
                         yield break;
                     }
-                    if (FreeStashCount() < 2 && !(e.Item == TacoPrep.Tray && ReusableTacoCounter(fresh) != null))
+                    if (FreeStashCount() < 2 && !(e.Item == TacoPrep.Tray && (UpgradeableTacoCounter(fresh) != null || ReusableTacoCounter(fresh) != null || FreeTacoCounter() != Entity.Null)))
                     {
                         Status = "Waiting: no free counter for " + e.Name;
                         if (Now - lastPrepLog > 15f) { lastPrepLog = Now; Log(Status + " (clear a counter or mark OUTPUT counters with F5)"); }
@@ -493,42 +610,86 @@ namespace ChefBot
                     }
                 }
 
+                // An in-progress tray temporarily occupies both a counter and
+                // a tray slot. Keep the large group's target stable until delivery.
+                bool largeBatch = autoTaco && cookOnly && waitingTacos.Count == 0 && e.Want > TacoPrep.PortionsPerTray;
+                string batchKey = e.Extras.Contains(TacoPrep.Cheese) ? "taco:batch:cheese" : "taco:batch:plain";
                 Claim(claimKey);
+                if (automaticKey != null) Claim(automaticKey);
+                if (largeBatch) Claim(batchKey);
                 try
                 {
                     Reserved.Clear();
-                    if (outSpot != Entity.Null) Reserved.Add(outSpot);
+                    if (outSpot != Entity.Null && !(autoTaco && FreeTacoCounter() == outSpot)) Reserved.Add(outSpot);
                     Status = $"Making {e.Name}" + (e.Extras.Count > 0 ? " with " + string.Join(", ", e.Extras.Select(RawName)) : "") + $" ({stock}/{e.Want} ready)";
                     Log($"PREP {e.Name} (stock {stock}/{e.Want}, {e.Why})" + (e.Extras.Count > 0 ? " with " + string.Join(", ", e.Extras.Select(RawName)) : ""));
                     foreach (var _ in ExecHand(fresh, 1)) yield return 0;
-                    if (!R) { failUntil[key] = Now + 20f; Reserved.Clear(); yield break; }
+                    if (R && autoTaco && MyHeld() == Entity.Null) { Reserved.Clear(); yield break; }
+                    if (!R) { failUntil[key] = Now + (autoTaco ? 2f : 20f); Reserved.Clear(); yield break; }
                     if (outSpot != Entity.Null) Reserved.Remove(outSpot);
                     Snapshot();
                     var spot = BestOutput(e.Name, NodePositions(fresh).Concat(new[] { MyPos }), out bool configuredNow);
-                    if (spot == Entity.Null && configuredNow && !cfg.OutputFallback)
+                    if (spot == Entity.Null && configuredNow && !cfg.OutputFallback && !cookOnly)
                     {
                         Log("PREP failed: configured output occupied for " + e.Name);
-                        failUntil[key] = Now + 20f;
+                        failUntil[key] = Now + (autoTaco ? 2f : 20f);
                         Reserved.Clear();
                         var parking = Appls.FirstOrDefault(a => IsStash(a) && !EntityManager.HasComponent<CProvidesBuffet>(a.E)
-                            && a.Held == Entity.Null && !cfg.AllOutputCells.Contains(Nav.Cell(a.Pos)) && Reachable(a));
+                            && !IsReturnCounter(a) && a.Held == Entity.Null && !cfg.AllOutputCells.Contains(Nav.Cell(a.Pos)) && Reachable(a));
                         if (parking != null)
                             foreach (var step in PutOn(parking.E)) yield return step;
                         R = false;
                         yield break;
                     }
                     if (autoTaco) spot = TacoDestination(e.Name, e.Extras.Contains(TacoPrep.Cheese), out configuredNow);
+                    bool tacoParked = autoTaco && cookOnly && spot == Entity.Null;
                     if (spot == Entity.Null) spot = e.Item == TacoPrep.Tray ? FreeTacoCounter() : BestStash(NodePositions(fresh).Concat(new[] { MyPos }));
                     if (spot == Entity.Null) { foreach (var _ in DropHeld()) yield return 0; Reserved.Clear(); yield break; }
-                    foreach (var _ in PutOn(spot)) yield return 0;
+                    if (autoTaco)
+                    {
+                        foreach (var _ in PutPreparedTaco(spot)) yield return 0;
+                    }
+                    else
+                    {
+                        var made = MyHeld();
+                        foreach (var _ in PutOn(spot)) yield return 0;
+                        if (R) RecordServiceWork("made", made, spot);
+                    }
                     Reserved.Clear();
+                    if (tacoParked && Appls.Any(a => a.Id == TacoPrep.Buffet) && FreeTacoCounter() == Entity.Null)
+                        Status = "Waiting: free counter needed to swap buffet trays";
                     Log("stocked " + e.Name + (e.Extras.Count > 0 ? " with " + string.Join(", ", e.Extras.Select(RawName)) : "") + " -> " + R);
-                    R = true;
                     yield break;
                 }
-                finally { Release(claimKey); }
+                finally
+                {
+                    if (largeBatch) Release(batchKey);
+                    Release(claimKey);
+                    if (automaticKey != null) Release(automaticKey);
+                }
             }
-            Status = waitingOnSomething ? "Waiting - something is busy, retrying shortly" : "Idle - everything on your list is stocked";
+            if (automaticTacos && cookOnly && (plainMenu || waitingTacos.Count > 0) && !waitingOnSomething
+                && !tacoSwapBlocked && MyHeld() == Entity.Null && !ClaimedByOther("taco:plain-reserve"))
+            {
+                var reserve = plainMenu ? PlainStockCounter() : PlainReserveCounter();
+                if (reserve != Entity.Null)
+                {
+                    banToppings.Clear();
+                    var recipe = PlainTacoRecipe();
+                    if (recipe != null)
+                    {
+                        Claim("taco:plain-reserve");
+                        try
+                        {
+                            Status = "Preparing plain taco reserve";
+                            foreach (var step in MakeTacoTray(recipe, 1, reserve)) yield return step;
+                        }
+                        finally { Release("taco:plain-reserve"); }
+                        yield break;
+                    }
+                }
+            }
+            Status = tacoSwapBlocked ? "Waiting: free counter needed to swap buffet trays" : waitingOnSomething ? "Waiting - something is busy, retrying shortly" : "Idle - everything on your list is stocked";
             R = false;
         }
     }

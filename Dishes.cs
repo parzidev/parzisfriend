@@ -55,7 +55,7 @@ namespace ChefBot
             {
                 if ((!a.HasHolder && !a.IsDirtyStack) || a.IsTable || a.IsBin || !IsRackAppl(a)) continue;
                 if (rackBadUntil.TryGetValue(a.E, out float until) && Now < until) continue;
-                if (Reserved.Contains(a.E) || !RackHasRoom(a) || !Reachable(a)) continue;
+                if (Reserved.Contains(a.E) || ClaimedByOther("wash:" + a.E.Index) || ClaimedByOther("clean:" + a.E.Index) || !RackHasRoom(a) || !Reachable(a)) continue;
                 float d = (a.Pos - MyPos).sqrMagnitude - (a.IsDirtyStack ? 1000f : 0f);   // the dirty plate stack comes first
                 if (d < bd) { bd = d; best = a; }
             }
@@ -67,7 +67,7 @@ namespace ChefBot
         {
             if (cleanIdsCache != null) return cleanIdsCache;
             BuildIndexes();
-            var res = new HashSet<int>();
+            var res = new HashSet<int> { 793377380 };
             var clean = Data.Get<Process>().FirstOrDefault(p => p.name == "Clean");
             if (clean != null)
                 foreach (int d in dirtyIds)

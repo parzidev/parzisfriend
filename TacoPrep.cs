@@ -5,6 +5,11 @@ namespace ChefBot
     // PlateUp item identities are stable game-data IDs, not translated display names.
     public static class TacoPrep
     {
+        public const int PortionsPerTray = 4;
+
+        public static int TraysNeeded(int demand, int portions) =>
+            PortionPlan<bool>.BatchCount(demand, portions, PortionsPerTray);
+
         public const int Individual = 244927287;
         public const int Tray = -319704939;
         public const int EmptyTray = -1190642520;

@@ -9,7 +9,7 @@ using UnityEngine;
 
 namespace ChefBot
 {
-    public enum NK { Fetch, Pickup, Process, Compose, Split, Depleted }
+    public enum NK { Fetch, Pickup, Process, Compose, Split, Depleted, Frozen, Drain }
 
     /// <summary>One node of a recipe tree: "how do I get item X".</summary>
     public class Node
@@ -106,6 +106,7 @@ namespace ChefBot
         {
             var em = EntityManager;
             solved = false;
+            returnCounterKnown = false;
             Appls.Clear();
             foreach (var e in AllAppliances())
             {
@@ -146,6 +147,10 @@ namespace ChefBot
 
         bool LooseOk(Appl a)
         {
+            if (orderWanted != null && Data.TryGet<ItemGroup>(a.HeldId, out var stockedGroup)
+                && a.HeldId != -1293050650
+                && ((stockedGroup.DerivedSets != null && stockedGroup.DerivedSets.Count > 0) || splitOf.ContainsKey(a.HeldId)
+                    || madeBy.ContainsKey(a.HeldId))) return false;
             if (a.HeldId == TacoPrep.Tray && !TacoPrep.IsComplete(a.HeldId, TacoComponents(a.Held))) return false;
             if (banToppings.Count == 0 || a.Held == Entity.Null || !EntityManager.HasComponent<CItem>(a.Held)) return true;
             var il = EntityManager.GetComponentData<CItem>(a.Held).Items;
@@ -164,7 +169,7 @@ namespace ChefBot
             Appl best = null, bestMarked = null; float bd = 1e9f, bdm = 1e9f;
             foreach (var a in Appls)
             {
-                if (!IsStash(a) || a.Held != Entity.Null || Reserved.Contains(a.E) || a.E == avoid) continue;
+                if (!IsStash(a) || a.Held != Entity.Null || Reserved.Contains(a.E) || a.E == avoid || ServerBuffet(a) || IsReturnCounter(a)) continue;
                 var cell = Nav.Cell(a.Pos);
                 if (outputCells.Contains(cell)) continue;          // reserved for finished products
                 if (!Reachable(a)) continue;
@@ -177,7 +182,7 @@ namespace ChefBot
             return pick != null ? pick.E : Entity.Null;
         }
 
-        int FreeStashCount() { var oc = new HashSet<Vector2Int>(cfg.AllOutputCells); return Appls.Count(a => IsStash(a) && a.Held == Entity.Null && !Reserved.Contains(a.E) && !oc.Contains(Nav.Cell(a.Pos)) && Reachable(a)); }
+        int FreeStashCount() { var oc = new HashSet<Vector2Int>(cfg.AllOutputCells); return Appls.Count(a => IsStash(a) && a.Held == Entity.Null && !ServerBuffet(a) && !IsReturnCounter(a) && !Reserved.Contains(a.E) && !oc.Contains(Nav.Cell(a.Pos)) && Reachable(a)); }
 
         /// <summary>Positions of the appliances a recipe node will walk to (for choosing where to work).</summary>
         List<Vector3> NodePositions(Node n)
@@ -287,35 +292,50 @@ namespace ChefBot
             return false;
         }
 
-        /// <summary>Full plan for a customer order including any requested extras/toppings.</summary>
+        // Exact alternatives are distinct (rare must not match medium). Only wrapper
+        // transformations preserve the customer's ingredient choice.
+        HashSet<int> orderWanted;
+        bool OrderMember(int member, int wanted)
+        {
+            if (member == wanted) return true;
+            return wrapResults.TryGetValue(member, out var wrapped) && wrapped.Contains(wanted)
+                || wrapResults.TryGetValue(wanted, out wrapped) && wrapped.Contains(member);
+        }
+
         public Node PlanOrder(Order o)
         {
             BuildIndexes();
-            var canon = Plan(o.ItemId, new HashSet<int>(), 0, noLoose: true);
-            banToppings = canon != null ? ToppingsOf(canon) : new HashSet<int>();
-            var wanted = new HashSet<int>(o.Comps ?? new List<int>());
-            if (o.ExtraId != 0) wanted.Add(o.ExtraId);
-            foreach (int w in wanted) banToppings.Remove(w);   // asked-for toppings may come from stock
-            var root = Clone(Plan(o.ItemId, new HashSet<int>(), 0));
-            if (root == null) { banToppings.Clear(); return null; }
-            var inside = Closure(root);
-            foreach (int w in wanted)
+            banToppings.Clear();
+            solved = false;
+            if (TryFrozenOrder(o, out var frozen)) return frozen;
+            orderWanted = new HashSet<int>(o.Comps ?? new List<int>());
+            if (o.ExtraId != 0) orderWanted.Add(o.ExtraId);
+            try
             {
-                if (inside.Contains(w)) continue;
-                if (AddExtra(root, w)) { Log("order extra added: " + Dump.Name(w)); inside = Closure(root); }
-                else Log("could not add extra " + Dump.Name(w) + " to " + Dump.Name(o.ItemId));
-            }
-            // sides (corn on the cob, onion rings ...) go on the same plate
-            if (o.Sides != null && root.Kind == NK.Compose)
-                foreach (int sid in o.Sides)
+                var root = Clone(Plan(o.ItemId, new HashSet<int>(), 0));
+                if (root == null) return null;
+                var inside = Closure(root);
+                foreach (var w in orderWanted)
+                    if (!inside.Any(i => OrderMember(i, w))) return null;
+                if (o.Sides != null && o.Sides.Count > 0)
                 {
-                    var sn = Plan(sid, new HashSet<int>(), 0);
-                    if (sn == null) { Log("cannot make the side " + Dump.Name(sid) + " in this kitchen"); continue; }
-                    root.Parts.Add(Clone(sn));
-                    root.Cost += sn.Cost;
-                    Log("side added to the order: " + Dump.Name(sid));
+                    if (root.Kind != NK.Compose) return null;
+                    foreach (int sid in o.Sides)
+                    {
+                        var side = Plan(sid, new HashSet<int>(), 0);
+                        if (side == null) return null;
+                        root.Parts.Add(Clone(side));
+                        root.Cost += side.Cost;
+                    }
                 }
-            return root;
+                return root;
+            }
+            finally
+            {
+                orderWanted = null;
+                banToppings.Clear();
+                solved = false;
+            }
         }
 
         /// <summary>
@@ -336,7 +356,7 @@ namespace ChefBot
                 if (order.Count == plain.Count) return true;
                 for (int i = 0; i < plain.Count; i++)
                 {
-                    if (used[i]) continue;
+                    if (used[i] || (order.Count == 0 && i != 0)) continue;
                     order.Add(plain[i]); used[i] = true;
                     bool ok = true;
                     if (order.Count >= 2)
@@ -380,9 +400,9 @@ namespace ChefBot
             Appl best = null; float bscore = -1e9f;
             foreach (var a in Appls)
             {
-                if (!a.HasHolder || a.IsProvider || a.IsTable || a.IsBin || a.Def == null) continue;
+                if (!a.HasHolder || (a.IsProvider && a.Id != -1609758240) || a.IsTable || a.IsBin || a.Def == null) continue;
                 if (!GameData.Main.ProcessesView.GetRelevantProcess(src, a.Id, out var pair) || pair.IsBad) continue;
-                if (requireFree && (a.Held != Entity.Null || Reserved.Contains(a.E))) continue;
+                if (requireFree && (a.Held != Entity.Null || Reserved.Contains(a.E) || IsReturnCounter(a) || ServerBuffet(a))) continue;
                 if (!Reachable(a)) continue;
                 float score = 0;
                 // prefer the oven for group items that must be baked, prefer free ones
@@ -442,7 +462,9 @@ namespace ChefBot
             return res;
         }
 
-        public struct Order { public int ItemId; public Vector3 TablePos; public Entity Group; public int ExtraId; public List<int> Comps; public List<int> Sides; public int Key => ItemId * 31 + ExtraId; }
+        public struct Order { public int ItemId; public Vector3 TablePos; public Entity Group; public int ExtraId; public List<int> Comps; public List<int> Sides; public int Key => unchecked((ItemId * 31 + ExtraId) * 397 ^ TablePos.GetHashCode()
+            ^ (Comps?.Aggregate(0, (key, id) => key * 31 + id) ?? 0)
+            ^ (Sides?.Aggregate(0, (key, id) => key * 37 + id) ?? 0)); }
 
         /// <summary>Unserved orders with the table position they must be served to. Side orders are attached to the main at the same seat.</summary>
         public List<Order> PendingOrders()

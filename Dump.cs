@@ -126,7 +126,7 @@ namespace ChefBot
             Debug.Log("[parzisfriend] wrote gamedata.txt (" + sb.Length + " chars) to " + Dir);
         }
 
-        public static void KitchenDump(EntityManager em)
+        public static void KitchenDump(EntityManager em, string botHistory = null)
         {
             var sb = new StringBuilder();
             sb.AppendLine("=== PLAYERS");
@@ -146,6 +146,24 @@ namespace ChefBot
                 }
             pq.Dispose();
 
+            sb.AppendLine("=== CUSTOMER TRAFFIC");
+            int queued = 0;
+            using (var customers = em.CreateEntityQuery(typeof(CCustomer), typeof(CPosition)))
+            using (var people = customers.ToEntityArray(Allocator.TempJob))
+                foreach (var e in people)
+                {
+                    var pos = em.GetComponentData<CPosition>(e).Position;
+                    var state = em.HasComponent<CCustomerState>(e) ? em.GetComponentData<CCustomerState>(e).CurrentState.ToString() : "?";
+                    if (state == "Queue" && !em.HasComponent<CCustomerLeaving>(e)) queued++;
+                    sb.AppendLine($"CUSTOMER e={e.Index} pos={pos.ToString("F2")} state={state} buffet={em.HasComponent<CGoingToBuffet>(e)} leaving={em.HasComponent<CCustomerLeaving>(e)}");
+                }
+            using (var q = em.CreateEntityQuery(typeof(SQueueMarker), typeof(CPatience)))
+            using (var markers = q.ToEntityArray(Allocator.TempJob))
+                foreach (var marker in markers)
+                {
+                    var p = em.GetComponentData<CPatience>(marker);
+                    sb.AppendLine($"DOOR people={queued} patience={p.RemainingTime}/{p.StartTime} rate={p.LastUpdateRate} active={p.Active}");
+                }
             sb.AppendLine("=== APPLIANCES");
             var aq = em.CreateEntityQuery(typeof(CAppliance), typeof(CPosition));
             using (var ents = aq.ToEntityArray(Allocator.TempJob))
@@ -160,6 +178,12 @@ namespace ChefBot
                         if (h != Entity.Null && em.Exists(h) && em.HasComponent<CItem>(h)) held = DescribeItem(em, h);
                     }
                     sb.AppendLine($"APPL e={e.Index} {Name(a.ID)} pos={pos.ToString("F1")} holds={held} comps=[{Comps(em, e)}]");
+                    if (em.HasComponent<CItemProvider>(e))
+                    {
+                        var provider = em.GetComponentData<CItemProvider>(e);
+                        if (provider.DefaultProvidedItem == TacoPrep.EmptyTray || provider.ProvidedItem == TacoPrep.EmptyTray)
+                            sb.AppendLine($"TACO_RACK e={e.Index} count={provider.Available}/{provider.Maximum} preventReturns={provider.PreventReturns}");
+                    }
                 }
             aq.Dispose();
 
@@ -176,6 +200,14 @@ namespace ChefBot
             hq.Dispose();
 
             sb.AppendLine("=== TACO SERVICE TABLE LINKS / VISIBLE ORDERS");
+            using (var sq = em.CreateEntityQuery(typeof(CAssignedTable)))
+            using (var seated = sq.ToEntityArray(Allocator.TempJob))
+                foreach (var group in seated)
+                {
+                    var patience = em.HasComponent<CPatience>(group) ? em.GetComponentData<CPatience>(group) : default;
+                    int party = em.HasComponent<CGroupMember>(group) ? em.GetBuffer<CGroupMember>(group).Length : 0;
+                    sb.AppendLine($"SERVICE group={group.Index} table={em.GetComponentData<CAssignedTable>(group).Table.Index} ready={em.HasComponent<CGroupReadyToOrder>(group)} awaiting={em.HasComponent<CGroupAwaitingOrder>(group)} patience={patience.RemainingTime}/{patience.StartTime} rate={patience.LastUpdateRate} active={patience.Active} party={party}");
+                }
             using (var tq = em.CreateEntityQuery(typeof(CPartOfTableSet)))
             using (var tables = tq.ToEntityArray(Allocator.TempJob))
                 foreach (var table in tables)
@@ -207,7 +239,21 @@ namespace ChefBot
                 }
             gq.Dispose();
 
-            File.WriteAllText(Path.Combine(Dir, "kitchen.txt"), sb.ToString());
+            if (!string.IsNullOrEmpty(botHistory)) sb.AppendLine(botHistory);
+
+            // Keep a short history so repeated F9 presses capture both sides of a handoff.
+            var latest = Path.Combine(Dir, "kitchen.txt");
+            try
+            {
+                for (int i = 15; i >= 1; i--)
+                {
+                    var previous = i == 1 ? latest : Path.Combine(Dir, $"kitchen-prev-{i - 1}.txt");
+                    if (File.Exists(previous)) File.Copy(previous, Path.Combine(Dir, $"kitchen-prev-{i}.txt"), true);
+                }
+            }
+            catch (IOException ex) { Debug.LogWarning("[parzisfriend] dump history: " + ex.Message); }
+            catch (UnauthorizedAccessException ex) { Debug.LogWarning("[parzisfriend] dump history: " + ex.Message); }
+            File.WriteAllText(latest, sb.ToString());
             Debug.Log("[parzisfriend] wrote kitchen.txt to " + Dir);
         }
 
@@ -221,6 +267,11 @@ namespace ChefBot
                 var l = new List<string>();
                 for (int i = 0; i < c.Items.Count; i++) l.Add(Name(c.Items[i]));
                 s += "{" + string.Join(",", l) + "}";
+            }
+            if (c.ID == TacoPrep.Tray && em.HasComponent<CSplittableItem>(item))
+            {
+                var split = em.GetComponentData<CSplittableItem>(item);
+                s += $"[portions={split.RemainingCount}/{split.TotalCount}]";
             }
             if (em.HasComponent<CItemUndergoingProcess>(item))
             {

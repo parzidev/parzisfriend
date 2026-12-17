@@ -58,6 +58,7 @@ namespace ChefBot
         struct TileInfo { public int Room; public RoomType Type; public CLayoutRoomTile Raw; }
 
         readonly Dictionary<Vector2Int, TileInfo> tiles = new Dictionary<Vector2Int, TileInfo>();
+        readonly HashSet<Vector2Int> kitchenCells = new HashSet<Vector2Int>();
         Func<Vector3, bool> isBlocked;
         public Func<Vector3, Vector3, bool> CanReach;   // the game's own 'can this tile interact with that tile' rule
 
@@ -65,16 +66,41 @@ namespace ChefBot
         public static Vector3 Center(Vector2Int c) => new Vector3(c.x, 0f, c.y);
 
         public int TileCount => tiles.Count;
+        public bool IsKitchen(Vector3 position) => kitchenCells.Contains(Cell(position));
+        bool OutsideCell(Vector2Int c) => !tiles.TryGetValue(c, out var t)
+            || t.Type == RoomType.NoRoom || t.Type == RoomType.FrontEntrance || t.Type == RoomType.Garden
+            || t.Type == RoomType.Unassigned;
+        public bool IsOutside(Vector3 position) => OutsideCell(Cell(position));
+        public bool IsDining(Vector3 position) => tiles.TryGetValue(Cell(position), out var t) && t.Type == RoomType.Dining;
         public List<Vector2Int> RoomCells() => tiles.Where(kv => kv.Value.Type != RoomType.NoRoom).Select(kv => kv.Key).ToList();
+
+        public Vector2 SafeMotion(Vector3 me, Vector2 move, IReadOnlyList<Vector3> customers, bool service)
+        {
+            if (service && !IsOutside(me))
+            {
+                var next = new Vector3(me.x + move.x * 0.15f, 0, me.z + move.y * 0.15f);
+                if (IsOutside(next) || (!IsKitchen(me) && IsKitchen(next) && Walkable(Cell(next)))) return Vector2.zero;
+            }
+            foreach (var customer in customers)
+            {
+                float dx = customer.x - me.x, dz = customer.z - me.z;
+                // Allow retreat and lateral movement, never keep leaning into a guest.
+                if (dx * dx + dz * dz < 0.81f && dx * move.x + dz * move.y > 0.04f)
+                    return Vector2.zero;
+            }
+            return move;
+        }
 
         public void Rebuild(DynamicBuffer<CLayoutRoomTile> buf, Func<Vector3, bool> blocked)
         {
             tiles.Clear();
+            kitchenCells.Clear();
             isBlocked = blocked;
             for (int i = 0; i < buf.Length; i++)
             {
                 var t = buf[i];
                 tiles[Cell(t.Position)] = new TileInfo { Room = t.RoomID, Type = t.Type, Raw = t };
+                if (t.Type == RoomType.Kitchen) kitchenCells.Add(Cell(t.Position));
             }
         }
 
@@ -93,8 +119,9 @@ namespace ChefBot
 
         bool CanStep(Vector2Int from, Vector2Int to)
         {
-            if (!tiles.TryGetValue(from, out var a) || !tiles.TryGetValue(to, out var b)) return false;
-            if (!Walkable(to)) return false;
+            if (!tiles.TryGetValue(to, out var b) || !Walkable(to)) return false;
+            // A bot nudged one cell off the recorded layout can step back in.
+            if (!tiles.TryGetValue(from, out var a)) return !OutsideCell(to);
             if (a.Room == b.Room) return true;
             int dx = to.x - from.x, dz = to.y - from.y;
             return a.Raw.Reachability[dx, dz];
@@ -103,10 +130,12 @@ namespace ChefBot
         static readonly Vector2Int[] Dirs = { new Vector2Int(1, 0), new Vector2Int(-1, 0), new Vector2Int(0, 1), new Vector2Int(0, -1) };
 
         /// <summary>BFS from start to any goal cell. Returns list of cell centres (excluding the start). Null when unreachable.</summary>
-        public List<Vector3> Path(Vector3 from, HashSet<Vector2Int> goals, HashSet<Vector2Int> extraBlocked = null)
+        public List<Vector3> Path(Vector3 from, HashSet<Vector2Int> goals, HashSet<Vector2Int> extraBlocked = null, bool leaveKitchenOnly = false)
         {
             var start = Cell(from);
-            if (goals.Contains(start)) return new List<Vector3>();
+            if (goals.Contains(start) && (extraBlocked == null || !extraBlocked.Contains(start))) return new List<Vector3>();
+            // Only an explicit exterior task (such as the outside bin) may leave the building.
+            bool outdoorTask = !leaveKitchenOnly && goals.Count > 0 && goals.All(OutsideCell);
             var prev = new Dictionary<Vector2Int, Vector2Int>();
             var q = new Queue<Vector2Int>();
             q.Enqueue(start);
@@ -121,7 +150,9 @@ namespace ChefBot
                 {
                     var n = cur + d;
                     if (prev.ContainsKey(n)) continue;
-                    if (extraBlocked != null && extraBlocked.Contains(n) && !goals.Contains(n)) continue;
+                    if (extraBlocked != null && extraBlocked.Contains(n)) continue;
+                    if (!outdoorTask && OutsideCell(n) && !OutsideCell(cur)) continue;
+                    if (leaveKitchenOnly && kitchenCells.Contains(n) && !kitchenCells.Contains(cur)) continue;
                     if (!CanStep(cur, n)) continue;
                     prev[n] = cur;
                     if (goals.Contains(n)) { found = n; ok = true; break; }
@@ -135,6 +166,25 @@ namespace ChefBot
             while (c != start) { path.Add(Center(c)); c = prev[c]; }
             path.Reverse();
             return path;
+        }
+
+        // Service traffic stays outside the kitchen. A misplaced server may leave,
+        // but cannot cross back into it after reaching the dining room.
+        public List<Vector3> ServicePath(Vector3 from, HashSet<Vector2Int> goals, bool allowKitchen = false,
+            HashSet<Vector2Int> extraBlocked = null)
+        {
+            var outside = new HashSet<Vector2Int>(goals);
+            outside.ExceptWith(kitchenCells);
+            outside.RemoveWhere(OutsideCell);
+            if (extraBlocked != null) outside.ExceptWith(extraBlocked);
+            var blocked = extraBlocked == null ? new HashSet<Vector2Int>() : new HashSet<Vector2Int>(extraBlocked);
+            if (!kitchenCells.Contains(Cell(from))) blocked.UnionWith(kitchenCells);
+            var path = outside.Count == 0 ? null : Path(from, outside, blocked, leaveKitchenOnly: true);
+            if (path != null || !allowKitchen) return path;
+            var fallback = new HashSet<Vector2Int>(goals);
+            fallback.RemoveWhere(OutsideCell);
+            if (extraBlocked != null) fallback.ExceptWith(extraBlocked);
+            return fallback.Count == 0 ? null : Path(from, fallback, extraBlocked);
         }
 
         /// <summary>Walkable cells orthogonally adjacent to a target position (where the bot may stand to use it).</summary>

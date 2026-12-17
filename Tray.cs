@@ -162,10 +162,18 @@ namespace ChefBot
                 Snapshot();
                 int did;
                 var dirty = FindDirty(out did, includeRacks: false);
-                if (dirty == Entity.Null) break;
-                foreach (var _ in Go(dirty)) yield return 0;
-                if (!R) break;
-                foreach (var _ in GrabUntilChanged(dirty, ToolStoredCountFn)) yield return 0;
+                if (dirty == Entity.Null || ClaimedByOther("wash:" + dirty.Index)) break;
+                var source = AppOf(dirty);
+                if (source == null || !LiveDishSource(dirty) || !DishDestination(source) || DishNeedsClearing(source.HeldId)) break;
+                string key = "wash:" + dirty.Index;
+                Claim(key);
+                try
+                {
+                    foreach (var _ in Go(dirty)) yield return 0;
+                    if (R && LiveDishSource(dirty)) foreach (var _ in GrabUntilChanged(dirty, ToolStoredCountFn)) yield return 0;
+                    else R = false;
+                }
+                finally { Release(key); }
                 if (!R) { Log(who + ": the tray would not take a plate from " + ApplianceName(dirty)); break; }
             }
 

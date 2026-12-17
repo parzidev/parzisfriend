@@ -30,7 +30,7 @@ namespace ChefBot
         public float JoinStart;
         public int Errors;
         public bool RemoveMe;
-        public string Name => DisplayName + " (" + RoleLabel(Role) + ")";
+        public string Name => DisplayName + " (" + (Role == BotRole.Dishwasher && Spec.CleanFloorsOnly ? "Cleaner" : RoleLabel(Role)) + ")";
 
         public static string RoleLabel(BotRole r)
         {
@@ -120,7 +120,7 @@ namespace ChefBot
             if (agents.Count == 0) BuildAgentsFromConfig();
             if (agents.Count == 0) NewAgent(BotRole.Cook);
             foreach (var a in agents) { a.JoinStart = Now; a.Errors = 0; a.ReadyPressed = false; a.ReadyHold = 0; a.RemoveMe = false; a.AppearanceApplied = false; }
-            try { Dump.KitchenDump(EntityManager); } catch (Exception e) { Log("dump failed " + e.Message); }
+            try { Dump.KitchenDump(EntityManager, ServiceHistoryDump()); } catch (Exception e) { Log("dump failed " + e.Message); }
         }
 
         void ProcessRemovals()
@@ -168,7 +168,23 @@ namespace ChefBot
             {
                 if (i < 0 || i >= agents.Count) return;
                 var a = agents[i];
-                a.Role = role; a.Brain = null; a.AppearanceApplied = false;     // new job: new task loop and new look
+                a.Role = role; a.Brain = null; a.Reserved.Clear(); ClearClaims(a.Index); a.AppearanceApplied = false;     // new job: new task loop and new look
+                SyncBotsToCfg();
+            });
+        }
+
+        public void UiSetCleanFloorsOnly(int i, bool value)
+        {
+            uiQueue.Enqueue(() =>
+            {
+                if (i < 0 || i >= agents.Count) return;
+                var a = agents[i];
+                if (a.Spec.CleanFloorsOnly == value) return;
+                a.Spec.CleanFloorsOnly = value;
+                a.Brain = null;
+                a.Reserved.Clear();
+                ClearClaims(a.Index);
+                a.AppearanceApplied = false;
                 SyncBotsToCfg();
             });
         }
@@ -219,6 +235,12 @@ namespace ChefBot
             return claims.TryGetValue(key, out var c) && c.agent != cur.Index && Now - c.time < 150f && agents.Any(a => a.Index == c.agent);
         }
 
+        void ClearClaims(int agentIndex)
+        {
+            foreach (var key in claims.Where(pair => pair.Value.agent == agentIndex).Select(pair => pair.Key).ToArray())
+                claims.Remove(key);
+        }
+
         void Claim(string key) { if (cur != null) claims[key] = (cur.Index, Now); }
         void Release(string key) { if (cur != null && claims.TryGetValue(key, out var c) && c.agent == cur.Index) claims.Remove(key); }
         static string OrderKeyOf(Order o) => o.ItemId + "@" + Mathf.RoundToInt(o.TablePos.x) + "," + Mathf.RoundToInt(o.TablePos.z) + "#" + o.ExtraId;
@@ -227,7 +249,7 @@ namespace ChefBot
         static bool NeedsCooking(Node n)
         {
             if (n == null) return false;
-            if (n.Kind == NK.Process || n.Kind == NK.Depleted) return true;
+            if (n.Kind == NK.Process || n.Kind == NK.Depleted || n.Kind == NK.Frozen || n.Kind == NK.Drain) return true;
             if (NeedsCooking(n.Child)) return true;
             foreach (var p in n.Parts) if (NeedsCooking(p)) return true;
             return false;

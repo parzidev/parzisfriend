@@ -49,6 +49,7 @@ namespace ChefBot
 
         bool HasWorkstation(int src)
         {
+            if (src == 707327422 && (abstractMode || Appls.Any(a => IsStash(a) && Reachable(a)))) return true;
             if (abstractMode)
             {
                 if (absWs.TryGetValue(src, out bool v)) return v;
@@ -84,7 +85,7 @@ namespace ChefBot
                 {
                     if (a.IsProvider && a.Prov.ProvidedItem != 0 && a.Prov.ProvidedComponents.IsNonGroup && a.Prov.HasAvailableItems() && !fetch.ContainsKey(a.Prov.ProvidedItem) && Reachable(a))
                         fetch[a.Prov.ProvidedItem] = new Opt { Kind = NK.Fetch, Cost = 2, Ent = a.E };
-                    if (a.HeldId != 0 && !a.IsTable && !a.IsBin && !a.IsProvider && !a.IsSink && !Reserved.Contains(a.E) && !pickup.ContainsKey(a.HeldId) && LooseOk(a) && Reachable(a))
+                    if (a.HeldId != 0 && !a.IsTable && !a.IsBin && (!a.IsProvider || a.Id == -1609758240) && !a.IsSink && !Reserved.Contains(a.E) && !pickup.ContainsKey(a.HeldId) && LooseOk(a) && Reachable(a))
                         pickup[a.HeldId] = new Opt { Kind = NK.Pickup, Cost = 1, Ent = a.E };
                 }
             }
@@ -109,6 +110,10 @@ namespace ChefBot
                     int id = item.ID;
                     if (fetch.TryGetValue(id, out var fo)) Try(id, fo);
                     if (pickup.TryGetValue(id, out var po)) Try(id, po);
+
+                    if (id == -748726515 && C(-1514413821) < INF
+                        && (abstractMode || Appls.Any(a => a.IsSink && Reachable(a))))
+                        Try(id, new Opt { Kind = NK.Drain, Cost = C(-1514413821) + 3 });
 
                     if (madeBy.TryGetValue(id, out var derivs))
                         foreach (var d in derivs)
@@ -200,6 +205,11 @@ namespace ChefBot
             {
                 case NK.Fetch: return new Node { Kind = NK.Fetch, Item = x, Provider = o.Ent, Cost = 2 };
                 case NK.Pickup: return new Node { Kind = NK.Pickup, Item = x, Holder = o.Ent, Cost = 1 };
+                case NK.Drain:
+                {
+                    var child = Build(-1514413821, false, depth + 1);
+                    return child == null ? null : new Node { Kind = NK.Drain, Item = x, Child = child, Cost = child.Cost + 3 };
+                }
                 case NK.Process:
                 {
                     var child = Build(o.D.Src.ID, false, depth + 1);
@@ -242,8 +252,15 @@ namespace ChefBot
             {
                 if (set.OrderingOnly) continue;
                 int need = Mathf.Max(set.Min, set.IsMandatory ? 1 : 0);
+                var requested = orderWanted == null ? new List<Item>() : set.Items
+                    .Where(m => orderWanted.Any(w => OrderMember(m.ID, w))).ToList();
+                if (requested.Count > set.Max) return null;
+                need = Math.Max(need, requested.Count);
                 if (need <= 0) continue;
-                var cands = set.Items.Where(m => C(m.ID) < INF).OrderBy(m => C(m.ID)).Take(need).ToList();
+                // A requested alternative replaces the canonical member of that set.
+                var cands = requested.Concat(set.Items.Where(m => !requested.Contains(m))
+                    .Where(m => C(m.ID) < INF).OrderBy(m => C(m.ID)))
+                    .Take(need).ToList();
                 if (cands.Count < need) return null;
                 foreach (var m in cands)
                 {
@@ -257,13 +274,15 @@ namespace ChefBot
             if (baseNode == null)
             {
                 if (parts.Count == 0) return null;
-                int gi = parts.FindIndex(pp => pp.Kind != NK.Split && Data.TryGet<Item>(pp.Item, out var pit) && pit is ItemGroup);
+                int gi = parts.FindIndex(pp => pp.Kind != NK.Split && pp.Item == 712770280);
+                if (gi < 0) gi = parts.FindIndex(pp => pp.Kind != NK.Split && Data.TryGet<Item>(pp.Item, out var pit) && pit is ItemGroup);
                 if (gi < 0) gi = parts.FindIndex(pp => pp.Kind != NK.Split);
+                if (gi < 0 && parts.All(p => p.Item == 448483396)) gi = 0;
                 if (gi < 0) return null;
                 baseNode = parts[gi];
                 parts.RemoveAt(gi);
             }
-            if (baseNode.Kind == NK.Split)
+            if (baseNode.Kind == NK.Split && baseNode.Item != 448483396)
             {
                 int bi = parts.FindIndex(pp => pp.Kind != NK.Split);
                 if (bi < 0) return null;

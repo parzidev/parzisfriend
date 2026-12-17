@@ -42,6 +42,16 @@ internal static class TacoPrepTests
         Check("one group gets table service", !PreferBuffet(1, true));
         Check("matching groups share a buffet", PreferBuffet(2, true));
         Check("full buffet leaves table service available", !PreferBuffet(3, false));
+        Check("six cheese orders need two trays", TraysNeeded(6, 0) == 2);
+        Check("four plain orders need one tray", TraysNeeded(4, 0) == 1);
+        Check("prepare cheese reserve before buffet empties", TraysNeeded(6, 4) == 1);
+        Check("two cheese left and reserve ready", TraysNeeded(2, 4) == 0);
+        Check("two left without reserve", TraysNeeded(2, 0) == 1);
+        Check("partly eaten tray just enough", TraysNeeded(2, 2) == 0);
+        Check("partial tray short by one", TraysNeeded(3, 2) == 1);
+        Check("two full trays on hand", TraysNeeded(8, 8) == 0);
+        Check("multiple groups short by five", TraysNeeded(11, 6) == 2);
+        Check("all satisfied", TraysNeeded(0, 0) == 0);
         Console.WriteLine("Passed {0} taco checks.", checks);
     }
 }

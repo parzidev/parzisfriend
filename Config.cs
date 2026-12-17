@@ -25,6 +25,7 @@ namespace ChefBot
     public class BotSpec
     {
         public BotRole Role = BotRole.Cook;
+        public bool CleanFloorsOnly = false;
         public string Name = "";
         public int Knife = 1;                       // sharp knife priority: 2 = high (first pick), 1 = normal, 0 = never
         public List<MakeEntry> Make = new List<MakeEntry>();
@@ -193,11 +194,14 @@ namespace ChefBot
                             knifeLevel = kv.StartsWith("hi") || kv == "2" ? 2 : kv.StartsWith("off") || kv.StartsWith("no") || kv == "0" ? 0 : 1;
                             rest = rest.Remove(km.Index, km.Length).Trim();
                         }
+                        var cm = System.Text.RegularExpressions.Regex.Match(rest, @"\bclean_floors_only\s*=\s*(true|false)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                        bool cleanFloorsOnly = cm.Success && cm.Groups[1].Value.Equals("true", StringComparison.OrdinalIgnoreCase);
+                        if (cm.Success) rest = rest.Remove(cm.Index, cm.Length).Trim();
                         string roleWord = rest, name = "";
                         int sp = rest.IndexOf(' ');
                         if (sp > 0) { roleWord = rest.Substring(0, sp); name = rest.Substring(sp + 1).Trim().Trim('"'); }
                         if (!cfg.botsParsed) { cfg.Bots.Clear(); cfg.botsParsed = true; }
-                        currentBot = new BotSpec { Role = ParseRole(roleWord), Name = name, Knife = knifeLevel };
+                        currentBot = new BotSpec { Role = ParseRole(roleWord), Name = name, Knife = knifeLevel, CleanFloorsOnly = cleanFloorsOnly };
                         cfg.Bots.Add(currentBot);
                         continue;
                     }
@@ -250,7 +254,7 @@ namespace ChefBot
             sb.AppendLine("output_fallback = " + (OutputFallback ? "true" : "false"));
             sb.AppendLine("# use_tray = true : the dishwasher picks up a tray from a Tray Stand (if you have one) and carries 2 dirty plates per trip.");
             sb.AppendLine("use_tray = " + (UseTray ? "true" : "false"));
-            sb.AppendLine("# mop_floors = true : a dishwasher with nothing to wash mops the floors (needs a Mop Bucket).");
+            sb.AppendLine("# mop_floors: legacy setting retained for compatibility.");
             sb.AppendLine("mop_floors = " + (MopFloors ? "true" : "false"));
             sb.AppendLine("# empty_bins = true : a full bin cannot take rubbish (corn husks ...), so cooks/dishwashers empty it into the outside bin.");
             sb.AppendLine("empty_bins = " + (EmptyBins ? "true" : "false"));
@@ -290,7 +294,7 @@ namespace ChefBot
             sb.AppendLine("#     make Pizza - Cooked with Mushroom - Chopped x1");
             foreach (var b in Bots)
             {
-                sb.AppendLine("bot " + RoleKey(b.Role) + (string.IsNullOrWhiteSpace(b.Name) ? "" : " \"" + b.Name.Trim() + "\"") + (b.Knife == 2 ? " knife=high" : b.Knife == 0 ? " knife=off" : ""));
+                sb.AppendLine("bot " + RoleKey(b.Role) + (string.IsNullOrWhiteSpace(b.Name) ? "" : " \"" + b.Name.Trim() + "\"") + (b.Knife == 2 ? " knife=high" : b.Knife == 0 ? " knife=off" : "") + (b.CleanFloorsOnly ? " clean_floors_only=true" : ""));
                 foreach (var m in b.Make) sb.AppendLine("  make " + m.ItemName + (m.ExtraNames.Count > 0 ? " with " + string.Join(", ", m.ExtraNames) : "") + " x" + m.Count);
             }
             File.WriteAllText(FilePath, sb.ToString());
@@ -304,7 +308,8 @@ namespace ChefBot
         public static List<string> Lines = new List<string>();
         public struct Marker { public Vector3 World; public string Text; public Color Colour; }
         public static List<Marker> Markers = new List<Marker>();
-        GUIStyle box, label;
+        GUIStyle box, label, heading;
+        Vector2 scroll;
 
         void OnGUI()
         {
@@ -312,29 +317,42 @@ namespace ChefBot
             if (box == null)
             {
                 box = new GUIStyle(GUI.skin.box) { alignment = TextAnchor.MiddleCenter, fontSize = 12, fontStyle = FontStyle.Bold, normal = { textColor = Color.white } };
-                label = new GUIStyle(GUI.skin.label) { fontSize = 13, normal = { textColor = Color.white } };
+                label = new GUIStyle(GUI.skin.label) { fontSize = 12, clipping = TextClipping.Clip, normal = { textColor = new Color(0.24f, 0.16f, 0.12f) } };
+                heading = new GUIStyle(label) { fontStyle = FontStyle.Bold, normal = { textColor = new Color(0.55f, 0.22f, 0.17f) } };
             }
-            float y = 8;
-            foreach (var l in Lines)
-            {
-                var r = new Rect(10, y, 760, 20);
-                GUI.color = new Color(0, 0, 0, 0.55f);
-                GUI.DrawTexture(new Rect(r.x - 4, r.y, r.width, r.height), Texture2D.whiteTexture);
-                GUI.color = Color.white;
-                GUI.Label(r, l, label);
-                y += 20;
-            }
+            var font = UiLanguage.Font;
+            label.font = heading.font = font ?? GUI.skin.label.font;
+            box.font = font ?? GUI.skin.box.font;
+            var oldColor = GUI.color;
+            var oldBackground = GUI.backgroundColor;
+            float width = 340f;
+            for (int i = 0; i < Lines.Count; i++)
+                width = Mathf.Max(width, (i == 0 ? heading : label).CalcSize(new GUIContent(Lines[i])).x + 34f);
+            width = Mathf.Min(width, 480f, Screen.width - 20f);
+            float height = Mathf.Min(160, Lines.Count * 20 + 12);
+            GUI.color = new Color(0.97f, 0.94f, 0.85f, 0.94f);
+            GUI.DrawTexture(new Rect(10, 8, width, height), Texture2D.whiteTexture);
+            GUI.color = Color.white;
+            scroll = GUI.BeginScrollView(new Rect(16, 14, width - 12, height - 12), scroll,
+                new Rect(0, 0, width - 32, Lines.Count * 20));
+            for (int i = 0; i < Lines.Count; i++)
+                GUI.Label(new Rect(0, i * 20, width - 32, 20), Lines[i], i == 0 ? heading : label);
+            GUI.EndScrollView();
+            GUI.color = oldColor;
+            GUI.backgroundColor = oldBackground;
             var cam = Camera.main;
             if (cam == null) return;
             foreach (var m in Markers)
             {
                 var sp = cam.WorldToScreenPoint(m.World);
                 if (sp.z < 0) continue;
-                var rect = new Rect(sp.x - 45, Screen.height - sp.y - 12, 90, 22);
+                float markerWidth = Mathf.Clamp(box.CalcSize(new GUIContent(m.Text)).x + 10f, 90f, 190f);
+                var rect = new Rect(sp.x - markerWidth / 2, Screen.height - sp.y - 12, markerWidth, 22);
                 GUI.color = m.Colour;
                 GUI.Box(rect, m.Text, box);
-                GUI.color = Color.white;
+                GUI.color = oldColor;
             }
+            GUI.backgroundColor = oldBackground;
         }
     }
 }

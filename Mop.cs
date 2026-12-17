@@ -9,11 +9,6 @@ using UnityEngine;
 
 namespace ChefBot
 {
-    /// <summary>
-    /// Floor cleaning: a Mop Bucket provides a Mop (an equipped tool that stops the player carrying items). With it equipped,
-    /// holding the interact button on a mess cleans it. The idle dishwasher does this, and puts the mop down as soon as there
-    /// is plate work again.
-    /// </summary>
     public partial class ChefBotSystem
     {
         HashSet<int> mopIds;
@@ -31,7 +26,8 @@ namespace ChefBot
                 bool clean = false, equip = false;
                 foreach (var p in it.Properties)
                 {
-                    if (p is CToolClean) clean = true;
+                    // Floor buffers also use CToolClean, but cannot remove a spill.
+                    if (p is CToolClean tool && tool.CanReplace) clean = true;
                     else if (p is CEquippableTool) equip = true;
                 }
                 if (clean && equip) set.Add(it.ID);
@@ -52,7 +48,7 @@ namespace ChefBot
         {
             var ids = MopIds();
             foreach (var a in Appls)
-                if (a.IsProvider && ids.Contains(a.Prov.ProvidedItem != 0 ? a.Prov.ProvidedItem : a.Prov.DefaultProvidedItem) && (a.Prov.Available > 0 || ids.Contains(a.HeldId)) && Reachable(a))
+                if (a.IsProvider && ids.Contains(a.Prov.ProvidedItem != 0 ? a.Prov.ProvidedItem : a.Prov.DefaultProvidedItem) && (a.Prov.Available > 0 || ids.Contains(a.HeldId)) && MopReachable(a))
                     return a;
             return null;
         }
@@ -62,104 +58,172 @@ namespace ChefBot
         {
             var em = EntityManager;
             Entity best = Entity.Null; float bd = 1e9f;
+            bool equipped = HoldsMop();
+            var blocked = equipped ? MovementTraffic() : ServerTraffic();
             using (var q = em.CreateEntityQuery(typeof(CMess), typeof(CPosition)))
             using (var ents = q.ToEntityArray(Allocator.TempJob))
                 foreach (var e in ents)
                 {
                     if (messBadUntil.TryGetValue(e, out float until) && Now < until) continue;
                     var pos = em.GetComponentData<CPosition>(e).Position;
-                    if (!nav.Walkable(Nav.Cell(pos))) continue;
+                    if (!nav.IsDining(pos) || !nav.Walkable(Nav.Cell(pos))) continue;
+                    var goals = equipped ? new HashSet<Vector2Int> { Nav.Cell(pos) }
+                        : new HashSet<Vector2Int>(nav.StandingCells(pos));
+                    if (nav.ServicePath(MyPos, goals, false, blocked) == null) continue;
                     float d = (pos - MyPos).sqrMagnitude;
                     if (d < bd) { bd = d; best = e; }
                 }
             return best;
         }
 
-        /// <summary>Plate work waiting? (then the mop has to be put down first.)</summary>
-        bool PlateWorkPending()
-        {
-            int id;
-            return FindFinishedClean() != Entity.Null || FindDirty(out id, includeRacks: true) != Entity.Null;
-        }
+        bool MopReachable(Appl a) => !a.IsTable && !nav.IsKitchen(a.Pos)
+            && nav.ServicePath(MyPos, new HashSet<Vector2Int>(nav.StandingCells(a.Pos)), false, ServerTraffic()) != null;
 
-        /// <summary>Walk onto the tile of something lying on the floor.</summary>
-        IEnumerable<int> WalkOnto(Vector3 target, float timeout)
+        Entity CleanerStash() => Appls.Where(a => IsStash(a) && a.Held == Entity.Null
+                && !ServerBuffet(a) && !IsReturnCounter(a) && !Reserved.Contains(a.E)
+                && nav.ServicePath(MyPos, new HashSet<Vector2Int>(nav.StandingCells(a.Pos)), false, ServerTraffic()) != null)
+            .OrderBy(a => (a.Pos - MyPos).sqrMagnitude).Select(a => a.E).FirstOrDefault();
+
+        IEnumerable<int> CleanFloorOnly()
         {
             R = false;
-            float t0 = Now, lastPath = -10f, lastMoved = Now;
-            var goals = new HashSet<Vector2Int> { Nav.Cell(target) };
-            List<Vector3> path = null;
-            Vector3 lastPos = MyPos;
-            while (Now - t0 < timeout)
+            if (MyHeld() != Entity.Null)
             {
-                var me = MyPos;
-                var flat = new Vector2(target.x - me.x, target.z - me.z);
-                if (flat.magnitude < 0.3f) { R = true; yield break; }
-                if (Now - lastPath > 0.4f) { lastPath = Now; path = nav.Path(me, goals); }
-                if (path != null && path.Count > 0)
-                {
-                    var wp = path[0];
-                    var d = new Vector2(wp.x - me.x, wp.z - me.z);
-                    if (d.magnitude < 0.2f && path.Count > 1) path.RemoveAt(0);
-                    body.MoveWorld = d.sqrMagnitude < 1e-4f ? flat.normalized : d.normalized;
-                }
-                else body.MoveWorld = flat.normalized;
-
-                if ((me - lastPos).magnitude > 0.05f) { lastPos = me; lastMoved = Now; }
-                else if (Now - lastMoved > 1.5f)
-                {
-                    body.MoveWorld = new Vector2(UnityEngine.Random.Range(-1f, 1f), UnityEngine.Random.Range(-1f, 1f)).normalized;
-                    yield return 0; yield return 0; yield return 0;
-                    lastMoved = Now; lastPath = -10f;
-                }
-                yield return 0;
+                var stash = CleanerStash();
+                if (stash != Entity.Null) foreach (var _ in PutOn(stash)) yield return 0;
+                Status = "Putting down held item";
+                yield break;
             }
+            if (CurrentTool() != Entity.Null && !HoldsMop())
+            {
+                // A tool inherited from another role must be parked without touching a table.
+                var stash = CleanerStash();
+                if (stash != Entity.Null)
+                {
+                    foreach (var _ in Go(stash)) yield return 0;
+                    if (R) foreach (var _ in ActUntilChanged(stash, () => CurrentTool() == Entity.Null ? 0 : 1)) yield return 0;
+                }
+                Status = "Putting down equipment";
+                yield break;
+            }
+            var mess = FindMess();
+            if (mess == Entity.Null) { Status = "Waiting for floor mess"; yield break; }
+            string key = "mess:" + mess.Index;
+            if (ClaimedByOther(key)) yield break;
+            Claim(key);
+            try
+            {
+                foreach (var _ in DoMop(mess)) yield return 0;
+                if (R) RecordServiceWork("cleared", mess, Entity.Null);
+            }
+            finally { Release(key); }
         }
 
-        /// <summary>Equip a mop (if needed), walk onto one mess and hold interact until it is gone.</summary>
+        /// <summary>Prefer an accessible mop, then clean only the selected floor entity.</summary>
         IEnumerable<int> DoMop(Entity mess)
         {
             R = false;
             string who = cur != null ? cur.Name : "bot";
-            if (!HoldsMop())
+            Status = "Yerleri temizliyor";
+            if (!HoldsMop() && Now >= mopDisabledUntil && MyHeld() == Entity.Null && CurrentTool() == Entity.Null)
             {
                 Snapshot();
                 var stand = FindMopStand();
-                if (stand == null || MyHeld() != Entity.Null || CurrentTool() != Entity.Null) { mopDisabledUntil = Now + 60f; yield break; }
-                foreach (var _ in Go(stand.E)) yield return 0;
-                if (!R) { mopDisabledUntil = Now + 60f; yield break; }
-                for (int attempt = 0; attempt < 3 && !HoldsMop(); attempt++)
+                if (stand != null)
                 {
-                    if (attempt > 0) foreach (var _ in Pause(0.5f)) yield return 0;
-                    foreach (var _ in GrabUntilChanged(stand.E, HoldsMopFn)) yield return 0;
-                    foreach (var _ in Pause(0.3f)) yield return 0;
+                    foreach (var _ in Go(stand.E)) yield return 0;
+                    if (R)
+                    {
+                        foreach (var _ in GrabUntilChanged(stand.E, HoldsMopFn)) yield return 0;
+                        foreach (var _ in Pause(0.3f)) yield return 0;
+                    }
+                    if (!HoldsMop()) mopDisabledUntil = Now + 3f;
                 }
-                if (!HoldsMop())
-                {
-                    Log(who + ": could not pick up the mop (tool slot " + (CurrentTool() != Entity.Null ? "busy" : "empty") + ")");
-                    mopDisabledUntil = Now + 300f;
-                    yield break;
-                }
-                Log(who + " picked up the mop");
             }
 
-            if (!EntityManager.Exists(mess)) { R = true; yield break; }
-            var pos = EntityManager.GetComponentData<CPosition>(mess).Position;
-            foreach (var _ in WalkOnto(pos, 25f)) yield return 0;
-            if (!R) { messBadUntil[mess] = Now + 60f; Log(who + ": could not reach a mess at " + pos.ToString("F1")); yield break; }
-
-            float t0 = Now;
-            while (Now - t0 < 15f && EntityManager.Exists(mess))
+            if (HoldsMop())
             {
-                var me = MyPos;
-                var off = new Vector2(pos.x - me.x, pos.z - me.z);
-                if (off.magnitude > 0.4f) { body.MoveWorld = off.normalized; }           // drifted off: step back onto it
-                else { body.MoveWorld = Vector2.zero; body.Act = true; }                // standing on it: hold interact
-                yield return 0;
+                // Kitchen.Mop cleans the tool user's current tile without Act.
+                body.Act = false;
+                body.MoveWorld = Vector2.zero;
+                float until = Now + 12f;
+                while (Now < until && HasInteractionPosition(mess) && HoldsMop())
+                {
+                    var pos = PosOf(mess);
+                    var cell = Nav.Cell(pos);
+                    if (!nav.IsDining(pos) || !nav.Walkable(cell)) break;
+                    if (Nav.Cell(MyPos) == cell)
+                    {
+                        // The game's deferred entity removal can take another frame.
+                        foreach (var step in WaitFor(() => !EntityManager.Exists(mess), 0.4f)) yield return step;
+                        break;
+                    }
+                    var path = GoPath(new HashSet<Vector2Int> { cell });
+                    if (path == null || path.Count == 0 || StepHasTraffic(MyPos, path[0])) break;
+                    foreach (var step in WalkShortStep(path[0], 0.4f))
+                    {
+                        yield return step;
+                        if (!HasInteractionPosition(mess) || !HoldsMop()) break;
+                    }
+                    body.MoveWorld = Vector2.zero;
+                }
+                R = !EntityManager.Exists(mess);
+                if (R) Status = "Cleaned the floor";
+                else messBadUntil[mess] = Now + 1f;
+                yield break;
             }
+
+            // Probe targets can change as customers cross the floor. Re-approach briefly
+            // from another dining cell instead of abandoning this mess for a minute.
+            var tried = new HashSet<Vector2Int>();
+            for (int attempt = 0; attempt < 3 && HasInteractionPosition(mess); attempt++)
+            {
+                var pos = PosOf(mess);
+                if (nav.IsKitchen(pos)) break;
+                if (attempt > 0)
+                {
+                    body.Act = false;
+                    foreach (var _ in YieldServerTraffic()) yield return 0;
+                    var alternatives = nav.StandingCells(pos).Where(c => !tried.Contains(c)
+                        && nav.IsDining(Nav.Center(c))).OrderBy(c => (Nav.Center(c) - MyPos).sqrMagnitude);
+                    foreach (var cell in alternatives)
+                    {
+                        var path = GoPath(new HashSet<Vector2Int> { cell });
+                        if (path == null || path.Count == 0) continue;
+                        float moveStart = Now;
+                        foreach (var point in path)
+                        {
+                            if (Now - moveStart > 2f || !HasInteractionPosition(mess)) break;
+                            foreach (var _ in WalkShortStep(point, 0.4f)) yield return 0;
+                        }
+                        break;
+                    }
+                }
+                foreach (var _ in Go(mess, 4f)) yield return 0;
+                tried.Add(Nav.Cell(MyPos));
+                if (!R) continue;
+                float t0 = Now;
+                while (Now - t0 < 15f && HasInteractionPosition(mess))
+                {
+                    body.MoveWorld = Vector2.zero;
+                    if (AttemptTarget() != mess || nav.IsKitchen(MyPos)) break;
+                    if (StepHasTraffic(MyPos, MyPos))
+                    {
+                        body.Act = false;
+                        foreach (var _ in YieldServerTraffic()) yield return 0;
+                        break;
+                    }
+                    body.Act = true;
+                    yield return 0;
+                }
+                body.Act = false;
+                body.MoveWorld = Vector2.zero;
+            }
+            body.Act = false;
+            body.MoveWorld = Vector2.zero;
             R = !EntityManager.Exists(mess);
-            if (!R) { messBadUntil[mess] = Now + 45f; Log(who + ": the mess at " + pos.ToString("F1") + " did not go away"); }
-            else Status = "Mopped the floor";
+            if (!R) { messBadUntil[mess] = Now + 2f; Log(who + ": floor mess will be retried"); }
+            else Status = "Cleaned the floor";
         }
 
         /// <summary>Put the mop back on its bucket (or a free counter) so the hands can carry things again.</summary>
@@ -171,8 +235,8 @@ namespace ChefBot
                 Snapshot();
                 Entity spot = Entity.Null;
                 foreach (var a in Appls)
-                    if (a.IsProvider && MopIds().Contains(a.Prov.ProvidedItem != 0 ? a.Prov.ProvidedItem : a.Prov.DefaultProvidedItem) && Reachable(a)) { spot = a.E; break; }
-                if (spot == Entity.Null) spot = FreeStash(MyPos);
+                    if (a.IsProvider && MopIds().Contains(a.Prov.ProvidedItem != 0 ? a.Prov.ProvidedItem : a.Prov.DefaultProvidedItem) && (IsFloorCleaner ? MopReachable(a) : Reachable(a))) { spot = a.E; break; }
+                if (spot == Entity.Null) spot = IsFloorCleaner ? CleanerStash() : FreeStash(MyPos);
                 if (spot == Entity.Null) break;
                 foreach (var _ in Go(spot)) yield return 0;
                 if (!R) continue;

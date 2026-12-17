@@ -21,7 +21,9 @@ namespace ChefBot
         public const int BotUserId = 0x0B07C4E;            // first bot's user id; bot N uses BotUserId + N
         public static bool IsBotUser(int id) => id >= BotUserId && id < BotUserId + 64;
 
-        EntityQuery playerQ, applianceQ;
+        EntityQuery playerQ, applianceQ, customerQ, doorQ;
+        readonly List<Vector3> walkingCustomers = new List<Vector3>();
+        IReadOnlyList<Vector3> CustomerPositions() => walkingCustomers;
         Body body = new Body();
         readonly Nav nav = new Nav();
         bool enabled;
@@ -36,6 +38,8 @@ namespace ChefBot
             base.Initialise();
             Instance = this;
             playerQ = GetEntityQuery(typeof(CPlayer));
+            customerQ = GetEntityQuery(typeof(CCustomer), typeof(CPosition));
+            doorQ = GetEntityQuery(typeof(SQueueMarker), typeof(CPatience));
             applianceQ = GetEntityQuery(typeof(CAppliance), typeof(CPosition));
             Debug.Log("[parzisfriend] system initialised. F8 = start/stop bots, F1 = map, F9 = dump kitchen.");
         }
@@ -43,7 +47,12 @@ namespace ChefBot
         static float Now => Time_.Now;
         static class Time_ { public static float Now => UnityEngine.Time.realtimeSinceStartup; }
 
-        public static void Log(string s) => Debug.Log("[parzisfriend] " + s);
+        static Action<string> historyLog;
+        public static void Log(string s)
+        {
+            Debug.Log("[parzisfriend] " + s);
+            historyLog?.Invoke(s);
+        }
 
         protected override void OnUpdate()
         {
@@ -51,8 +60,17 @@ namespace ChefBot
             catch (Exception ex) { Debug.LogError("[parzisfriend] exception: " + ex); }
         }
 
+        void ResetServiceTask(BotAgent a)
+        {
+            if (a.Brain == null && a.Reserved.Count == 0) return;
+            a.Brain = null;
+            a.Reserved.Clear();
+            ClearClaims(a.Index);
+        }
+
         void Tick()
         {
+            if (historyLog == null || historyLog.Target != this) historyLog = CaptureServiceDecision;
             if (!dumped && GameData.Main != null)
             {
                 dumped = true;
@@ -63,6 +81,7 @@ namespace ChefBot
             }
 
             UpdateHud();
+            SampleServiceHistory();
             DrainUiQueue();
             FlushConfig();
             try { PlayerRules(); } catch (Exception e) { if (Now - lastClientWarn > 30f) { lastClientWarn = Now; Log("player rules: " + e.Message); } }
@@ -71,7 +90,7 @@ namespace ChefBot
             {
                 if (kb.f8Key.wasPressedThisFrame) SetEnabled(!enabled);
                 HandleControlKeys(kb);
-                if (kb.f9Key.wasPressedThisFrame) Dump.KitchenDump(EntityManager);
+                if (kb.f9Key.wasPressedThisFrame) Dump.KitchenDump(EntityManager, ServiceHistoryDump());
             }
 
             if (!enabled)
@@ -81,7 +100,7 @@ namespace ChefBot
                     {
                         Enter(a);
                         try { SendRequest(GameStateRequest.Disconnect); } finally { Exit(a); }
-                        a.Brain = null; a.Body.Reset(); a.Status = "stopped";
+                        ResetServiceTask(a); a.Body.Reset(); a.Status = "stopped";
                     }
                 wasEnabled = false;
                 return;
@@ -98,6 +117,24 @@ namespace ChefBot
                 if (Now - navBuiltAt > 1.0f) { nav.Rebuild(Tiles, p => IsBlockingOccupant(p)); navBuiltAt = Now; }
             }
 
+            // Share one live traffic snapshot across every agent for this tick.
+            walkingCustomers.Clear();
+            waitingAtDoor = 0;
+            doorMarker = doorQ.CalculateEntityCount() == 1 ? doorQ.GetSingletonEntity() : Entity.Null;
+            using (var customers = customerQ.ToEntityArray(Allocator.TempJob))
+                foreach (var customer in customers)
+                {
+                    if (EntityManager.HasComponent<CCustomerState>(customer))
+                    {
+                        var state = EntityManager.GetComponentData<CCustomerState>(customer).CurrentState;
+                        if (state == CCustomerState.State.Queue && !EntityManager.HasComponent<CCustomerLeaving>(customer))
+                            waitingAtDoor++;
+                        if (state == CCustomerState.State.AtTable && !EntityManager.HasComponent<CGoingToBuffet>(customer)
+                            && !EntityManager.HasComponent<CCustomerLeaving>(customer)) continue;
+                    }
+                    walkingCustomers.Add(PosOf(customer));
+                }
+
             foreach (var a in agents.ToList())
             {
                 Enter(a);
@@ -106,7 +143,7 @@ namespace ChefBot
                 {
                     a.Errors++;
                     Debug.LogError("[parzisfriend] " + a.Name + " exception: " + ex);
-                    a.Brain = null; a.Body.Reset();
+                    ResetServiceTask(a); a.Body.Reset();
                     if (a.Errors > 30) { a.RemoveMe = true; Log(a.Name + " removed after too many errors"); }
                 }
                 finally { Exit(a); }
@@ -139,7 +176,7 @@ namespace ChefBot
                 s.GrabAction = ButtonState.Held;
                 s.Request = GameStateRequest.InstantJoin;
                 Send(s);
-                a.Brain = null;
+                ResetServiceTask(a);
                 a.Status = "joining...";
                 if (Now - a.JoinStart > 8f && bot == Entity.Null) { Log(a.Name + " could not join (4 players already?)"); a.RemoveMe = true; }
                 return;
@@ -161,7 +198,7 @@ namespace ChefBot
                 // Night = prep phase. Ready up once (interact 3 toggles consent, so only press once per night) then idle.
                 a.Body.Reset();
                 if (!a.ReadyPressed) { a.ReadyHold++; a.Body.Ready = true; if (a.ReadyHold >= 3) { a.ReadyPressed = true; Log(a.Name + " pressed ready-up"); } }
-                a.Brain = null;
+                ResetServiceTask(a);
                 a.Status = "ready for the day";
                 Send(a.Body.ToInputState());
                 return;
@@ -170,6 +207,9 @@ namespace ChefBot
             if (a.Brain == null) a.Brain = BrainFor(a.Role).GetEnumerator();
             a.Body.Reset();
             if (!a.Brain.MoveNext()) a.Brain = null;
+            // Grab, interact and turn-to-face also set movement, outside the path follower.
+            if (a.Body.MoveWorld.sqrMagnitude > 0 && nav.TileCount > 0)
+                a.Body.MoveWorld = nav.SafeMotion(MyPos, a.Body.MoveWorld, walkingCustomers, UsesServiceNavigation);
             Send(a.Body.ToInputState());
         }
 

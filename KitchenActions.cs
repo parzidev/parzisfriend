@@ -1,0 +1,112 @@
+using System.Collections.Generic;
+using System.Linq;
+using Kitchen;
+using Unity.Entities;
+
+namespace ChefBot
+{
+    public partial class ChefBotSystem
+    {
+        bool DirectIngredient(Node comp)
+        {
+            return comp != null && comp.Kind == NK.Fetch && EntityManager.Exists(comp.Provider)
+                && EntityManager.HasComponent<CItemProvider>(comp.Provider)
+                && EntityManager.GetComponentData<CItemProvider>(comp.Provider).DirectInsertionOnly;
+        }
+
+        IEnumerable<int> AddDirectIngredient(Node comp)
+        {
+            R = false;
+            if (!DirectIngredient(comp) || MyHeld() == Entity.Null) yield break;
+            var before = FrozenComponents(MyHeld());
+            var expected = new List<int>(before) { comp.Item };
+            foreach (var x in Go(comp.Provider)) yield return x;
+            if (!R) yield break;
+            var p = EntityManager.GetComponentData<CItemProvider>(comp.Provider);
+            if (!p.DirectInsertionOnly || p.ProvidedItem != comp.Item || !p.HasAvailableItems()) { R = false; yield break; }
+            // TakeFromProvider permits direct insertion into the interactor's held item.
+            // Grab's hand-change flag alone cannot prove that a merge was correct.
+            foreach (var x in Grab(comp.Provider)) yield return x;
+            R = MyHeld() != Entity.Null && FrozenRecipe.Same(FrozenComponents(MyHeld()), expected);
+        }
+
+        IEnumerable<int> DrainPasta(Node n, int depth)
+        {
+            R = false;
+            if (n.Item != -748726515 || n.Child == null || n.Child.Item != -1514413821) yield break;
+            Snapshot();
+            var sink = Appls.Where(a => a.IsSink && a.Held == Entity.Null && !Reserved.Contains(a.E) && Reachable(a))
+                .OrderBy(a => (a.Pos - MyPos).sqrMagnitude).FirstOrDefault();
+            if (sink == null) yield break;
+            Reserved.Add(sink.E);
+            try
+            {
+                foreach (var x in ExecHand(n.Child, depth + 1)) yield return x;
+                if (!R || ItemId(MyHeld()) != -1514413821) { R = false; yield break; }
+                if (HeldBy(sink.E) != Entity.Null) { R = false; yield break; }
+                // Act uses the sink disposal operation while retaining the drained pot.
+                foreach (var x in Work(sink.E, () => ItemId(MyHeld()) == n.Item, 2f)) yield return x;
+                if (ItemId(MyHeld()) == -1514413821 && HeldBy(sink.E) == Entity.Null)
+                    foreach (var x in Grab(sink.E)) yield return x;
+                if (MyHeld() == Entity.Null && HeldIdOf(sink.E) == n.Item)
+                    foreach (var x in TakeFrom(sink.E, n.Item)) yield return x;
+                R = ItemId(MyHeld()) == n.Item;
+            }
+            finally { Reserved.Remove(sink.E); }
+        }
+
+        IEnumerable<int> BrewTea(Node n, int depth)
+        {
+            R = false;
+            if (n.Item != -908710218 || n.Child == null || n.Child.Item != 707327422) yield break;
+            Snapshot();
+            var counter = BestStash(NodePositions(n));
+            if (counter == Entity.Null) yield break;
+            Reserved.Add(counter);
+            try
+            {
+                foreach (var x in ExecHand(n.Child, depth + 1)) yield return x;
+                if (!R || ItemId(MyHeld()) != 707327422 || HeldBy(counter) != Entity.Null) { R = false; yield break; }
+                foreach (var x in PutOn(counter)) yield return x;
+                if (!R) yield break;
+                // Steeping is passive; countertop registration has zero work speed.
+                foreach (var x in WaitFor(() => HeldIdOf(counter) == n.Item || HeldBy(counter) == Entity.Null, 14f)) yield return x;
+                if (HeldIdOf(counter) != n.Item) { R = false; yield break; }
+                foreach (var x in TakeFrom(counter, n.Item)) yield return x;
+                R = R && ItemId(MyHeld()) == n.Item;
+            }
+            finally { Reserved.Remove(counter); }
+        }
+
+        IEnumerable<int> BrewCoffee(Node n, int depth)
+        {
+            R = false;
+            if (n.Item != -1293050650 || MyHeld() != Entity.Null) yield break;
+            Snapshot();
+            var machine = Appls.Where(a => a.HasHolder && a.Def != null && !Reserved.Contains(a.E) && Reachable(a)
+                && (a.Def.Processes != null && a.Def.Processes.Any(p => p.Process != null && p.Process.ID == -1316622579 && p.IsAutomatic))
+                && (a.HeldId == n.Item || a.Held == Entity.Null || a.HeldId == 364023067))
+                .OrderBy(a => a.HeldId == n.Item ? 0 : 1).ThenBy(a => (a.Pos - MyPos).sqrMagnitude).FirstOrDefault();
+            if (machine == null) yield break;
+            Reserved.Add(machine.E);
+            try
+            {
+                if (HeldIdOf(machine.E) == n.Item)
+                { foreach (var x in TakeFrom(machine.E, n.Item)) yield return x; yield break; }
+                if (HeldBy(machine.E) == Entity.Null)
+                {
+                    if (n.Child == null || n.Child.Item != 364023067) { R = false; yield break; }
+                    foreach (var x in ExecHand(n.Child, depth + 1)) yield return x;
+                    if (!R || ItemId(MyHeld()) != 364023067 || HeldBy(machine.E) != Entity.Null) { R = false; yield break; }
+                    foreach (var x in PutOn(machine.E)) yield return x;
+                    if (!R) yield break;
+                }
+                foreach (var x in WaitFor(() => HeldIdOf(machine.E) == n.Item || HeldBy(machine.E) == Entity.Null, 6f)) yield return x;
+                if (HeldIdOf(machine.E) != n.Item) { R = false; yield break; }
+                foreach (var x in TakeFrom(machine.E, n.Item)) yield return x;
+                R = R && ItemId(MyHeld()) == n.Item;
+            }
+            finally { Reserved.Remove(machine.E); }
+        }
+    }
+}
