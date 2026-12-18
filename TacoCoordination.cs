@@ -8,6 +8,7 @@ namespace ChefBot
     public partial class ChefBotSystem
     {
         float tacoConsolidateAfter;
+        float tacoMergeRefusedUntil;
         readonly Dictionary<Entity, (Entity tray, Entity group, float since)> humanTacoTrips
             = new Dictionary<Entity, (Entity, Entity, float)>();
 
@@ -52,33 +53,54 @@ namespace ChefBot
         bool TacoConsolidationCounter(Appl a) => a != null && IsStash(a) && !a.IsTable
             && !ServerBuffet(a) && !Reserved.Contains(a.E)
             && EntityManager.Exists(a.E) && Reachable(a)
-            && (cur == null || cur.Role != BotRole.Server || ServerPath(a, false) != null);
+            && (cur == null || (cur.Role == BotRole.Cook
+                ? GoPath(new HashSet<UnityEngine.Vector2Int>(nav.StandingCells(a.Pos))) != null
+                : ServerPath(a, false) != null));
+
+        bool SameTacoContents(Entity a, Entity b) =>
+            TacoComponents(a).Where(i => i != 0).OrderBy(i => i)
+                .SequenceEqual(TacoComponents(b).Where(i => i != 0).OrderBy(i => i));
+
+        // Combining leftovers must not delay the last trip or an urgent table.
+        bool CanCombineTacos(bool cheese, int largest)
+        {
+            if (ServerCounterRequested() || WaiterReturningEmpty()) return false;
+            var groups = ServerOpenGroups();
+            if (groups.Count == 0) return true;
+            if (groups.Count != 1 || ServerCritical(groups[0])) return false;
+            return OpenTacoDemand().TryGetValue(groups[0], out var need)
+                && need[cheese ? 1 : 0] > largest && !ServerPartiallyServed(groups[0]);
+        }
 
         IEnumerable<int> ConsolidateTacoTrays()
         {
             R = false;
-            if (Now < tacoConsolidateAfter || MyHeld() != Entity.Null
+            if (Now < tacoConsolidateAfter || Now < tacoMergeRefusedUntil || MyHeld() != Entity.Null
                 || (cur != null && cur.Role == BotRole.Dishwasher)) yield break;
-            tacoConsolidateAfter = Now + 2f;
             Snapshot();
-            if (ServerOpenGroups().Count > 0 || PendingTacoPreparationGroup() != Entity.Null
-                || ServerCounterRequested() || WaiterReturningEmpty()) yield break;
-            var partials = Appls.Where(TacoConsolidationCounter)
-                .Where(a => (ServerReadyTray(HeldBy(a.E), false) || ServerReadyTray(HeldBy(a.E), true))
-                    && TacoPortions(HeldBy(a.E)) < TacoPrep.PortionsPerTray).ToList();
-            foreach (var source in partials.OrderBy(a => (a.Pos - MyPos).sqrMagnitude))
+            if (ServerCounterRequested() || WaiterReturningEmpty()) yield break;
+            var partials = Appls.Where(a => ItemId(HeldBy(a.E)) == TacoPrep.Tray
+                    && TacoPortions(HeldBy(a.E)) < TacoPrep.PortionsPerTray
+                    && (ServerReadyTray(HeldBy(a.E), false) || ServerReadyTray(HeldBy(a.E), true)))
+                .Where(TacoConsolidationCounter).ToList();
+            foreach (var source in partials.OrderBy(a => IsReturnCounter(a) ? 0 : 1)
+                .ThenBy(a => TacoPortions(HeldBy(a.E))).ThenBy(a => (a.Pos - MyPos).sqrMagnitude))
             {
                 var tray = HeldBy(source.E);
                 bool cheese = ServerReadyTray(tray, true);
                 int count = TacoPortions(tray);
                 var target = partials.Where(a => a.E != source.E && !IsReturnCounter(a) && ServerReadyTray(HeldBy(a.E), cheese)
+                        && SameTacoContents(tray, HeldBy(a.E))
                         && TacoPortions(HeldBy(a.E)) + count <= TacoPrep.PortionsPerTray)
                     .OrderByDescending(a => TacoPortions(HeldBy(a.E)))
                     .ThenBy(a => (a.Pos - source.Pos).sqrMagnitude).FirstOrDefault();
                 if (target == null) continue;
                 var other = HeldBy(target.E);
                 int otherCount = TacoPortions(other);
+                int largest = System.Math.Max(count, otherCount);
+                if (!CanCombineTacos(cheese, largest)) continue;
                 if (ClaimedByOther("taco:consolidate")) yield break;
+                tacoConsolidateAfter = Now + 1f;
                 Status = "Combining taco trays";
                 Claim("taco:consolidate");
                 Reserved.Add(source.E); Reserved.Add(target.E);
@@ -86,16 +108,21 @@ namespace ChefBot
                 {
                     foreach (var step in Go(source.E)) yield return step;
                     if (!R || HeldBy(source.E) != tray || TacoPortions(tray) != count
-                        || ServerOpenGroups().Count > 0) { R = false; yield break; }
+                        || HeldBy(target.E) != other || !SameTacoContents(tray, other)
+                        || !CanCombineTacos(cheese, largest)) { R = false; yield break; }
                     foreach (var step in Grab(source.E)) yield return step;
                     if (MyHeld() != tray) { R = false; yield break; }
                     foreach (var step in Go(target.E)) yield return step;
-                    if (R && HeldBy(target.E) == other && TacoPortions(other) == otherCount
-                        && ServerReadyTray(other, cheese) && ServerOpenGroups().Count == 0)
+                    bool attempted = R && MyHeld() == tray && TacoPortions(tray) == count
+                        && HeldBy(target.E) == other && TacoPortions(other) == otherCount
+                        && SameTacoContents(tray, other) && ServerReadyTray(other, cheese)
+                        && CanCombineTacos(cheese, largest);
+                    if (attempted)
                         foreach (var step in Grab(target.E)) yield return step;
                     bool merged = HeldBy(target.E) == other && TacoPortions(other) == count + otherCount
                         && (IsEmptyTacoTray(MyHeld()) || MyHeld() == Entity.Null);
-                    tacoConsolidateAfter = Now + (merged ? 2f : 15f);
+                    if (attempted && !merged) tacoMergeRefusedUntil = Now + 15f;
+                    tacoConsolidateAfter = Now + (merged ? 1f : 2f);
                     Log("TACO consolidate " + (merged ? "done" : "retry later")
                         + " source=" + source.E.Index + " target=" + target.E.Index
                         + " portions=" + count + "+" + otherCount);

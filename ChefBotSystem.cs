@@ -62,6 +62,8 @@ namespace ChefBot
 
         void ResetServiceTask(BotAgent a)
         {
+            cleanerWasteTrips.Remove(a.Index);
+            cleanerDishSpots.Remove(a.Index);
             if (a.Brain == null && a.Reserved.Count == 0) return;
             a.Brain = null;
             a.Reserved.Clear();
@@ -209,7 +211,7 @@ namespace ChefBot
             if (!a.Brain.MoveNext()) a.Brain = null;
             // Grab, interact and turn-to-face also set movement, outside the path follower.
             if (a.Body.MoveWorld.sqrMagnitude > 0 && nav.TileCount > 0)
-                a.Body.MoveWorld = nav.SafeMotion(MyPos, a.Body.MoveWorld, walkingCustomers, UsesServiceNavigation);
+                a.Body.MoveWorld = nav.SafeMotion(MyPos, a.Body.MoveWorld, walkingCustomers, UsesServiceNavigation, CleanerWasteNavigation);
             Send(a.Body.ToInputState());
         }
 

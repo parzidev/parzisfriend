@@ -87,6 +87,11 @@ namespace ChefBot
         IEnumerable<int> CleanFloorOnly()
         {
             R = false;
+            if (MyHeld() != Entity.Null && ItemId(MyHeld()) == DisposableRubbish)
+            {
+                foreach (var _ in CleanerDiscardWaste()) yield return 0;
+                yield break;
+            }
             if (MyHeld() != Entity.Null)
             {
                 var stash = CleanerStash();
@@ -106,6 +111,9 @@ namespace ChefBot
                 Status = "Putting down equipment";
                 yield break;
             }
+            foreach (var _ in CleanerWasteCycle()) yield return 0;
+            if (R || MyHeld() != Entity.Null) yield break;
+            foreach (var _ in RecoverCleanerMop()) yield return 0;
             var mess = FindMess();
             if (mess == Entity.Null) { Status = "Waiting for floor mess"; yield break; }
             string key = "mess:" + mess.Index;
@@ -241,6 +249,7 @@ namespace ChefBot
                 foreach (var _ in Go(spot)) yield return 0;
                 if (!R) continue;
                 foreach (var _ in ActUntilChanged(spot, HoldsMopFn)) yield return 0;
+                if (IsFloorCleaner && !HoldsMop()) cleanerMopSpots[cur.Index] = spot;
             }
             if (HoldsMop()) { Log((cur != null ? cur.Name : "bot") + ": could not put the mop down"); mopDisabledUntil = Now + 300f; }
             R = !HoldsMop();

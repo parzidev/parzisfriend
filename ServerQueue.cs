@@ -453,19 +453,24 @@ namespace ChefBot
             {
                 candidate = NextTacoGroup(true);
                 if (candidate == Entity.Null || !ServerCanOpenTacoOrder(candidate)) yield break;
-                // Free a seat before a routine prompt when the entrance is
-                // congested. Never tie up the waiter without a return slot.
-                if (criticalOnly && BusyDoor() && !ServerCritical(candidate)
-                    && ServerOpenGroups().Count == 0 && ServerParking(Entity.Null) != null)
+                // Take a finished tray before walking away from the table.
+                // Only a congested entrance justifies a separate trip.
+                if (!ServerCritical(candidate) && ServerOpenGroups().Count == 0)
                 {
+                    bool busy = BusyDoor();
                     var done = Appls.Where(a => a.IsTable && !Reserved.Contains(a.E)
+                            && (busy || (a.Pos - MyPos).sqrMagnitude <= 2.25f)
                             && ServerTray(HeldBy(a.E)) && !ServerTableNeedsTray(a, HeldBy(a.E))
-                            && ServerPath(a, false) != null)
+                            && ServerPath(a, false) is { } path && (busy || path.Count <= 1))
                         .OrderBy(a => (a.Pos - MyPos).sqrMagnitude).FirstOrDefault();
-                    if (done != null)
+                    if (done != null && (ServerParking(Entity.Null) != null
+                        || (IsEmptyTacoTray(HeldBy(done.E)) && Appls.Any(a => !Reserved.Contains(a.E)
+                            && TacoRackHasRoom(a) && CanReachTacoReturn(a)))))
                     {
                         foreach (var step in ServerClearTray(done)) yield return step;
-                        yield break;
+                        if (R || MyHeld() != Entity.Null) yield break;
+                        Snapshot();
+                        if (NextTacoGroup(true) != candidate || !ServerCanOpenTacoOrder(candidate)) yield break;
                     }
                 }
             }

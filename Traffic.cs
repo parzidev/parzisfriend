@@ -38,7 +38,7 @@ namespace ChefBot
             var blocked = MovementTraffic();
             var allowed = new HashSet<Vector2Int>(goals);
             allowed.ExceptWith(blocked);
-            if (UsesServiceNavigation) return nav.ServicePath(MyPos, allowed, false, blocked);
+            if (UsesServiceNavigation) return nav.ServicePath(MyPos, allowed, CleanerWasteNavigation, blocked);
             // A cook already at work must not route out through the dining room.
             if (cur != null && cur.Role == BotRole.Cook && nav.IsKitchen(MyPos))
             {

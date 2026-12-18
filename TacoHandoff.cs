@@ -326,6 +326,8 @@ namespace ChefBot
             return !TacoBatchReady(order.Key) && FreeTacoCounter() != Entity.Null && PlainTacoRecipe() != null;
         }
 
+        readonly Dictionary<Entity, float> tacoLargerTrayWaitStarted = new Dictionary<Entity, float>();
+
         bool WaitForLargerTacoTray(Appl source, bool cheese)
         {
             if (source == null || !IsServiceCounter(source) || !ServerReadyTray(HeldBy(source.E), cheese)
@@ -347,10 +349,22 @@ namespace ChefBot
                 bool Access(Appl a) => nav.Path(pos,
                     new HashSet<Vector2Int>(nav.StandingCells(a.Pos).Where(c => nav.IsKitchen(Nav.Center(c)))), blocked) != null;
                 if (!Access(source)) continue;
-                if (!Appls.Any(a => IsStash(a) && !IsServiceCounter(a) && !ServerBuffet(a)
+                bool freePass = Appls.Any(a => IsServiceCounter(a) && !IsReturnCounter(a)
+                    && HeldBy(a.E) == Entity.Null && !Reserved.Contains(a.E) && !NeedsEmptyReturn(a.E)
+                    && WaiterCanReach(a) && Access(a));
+                if (!freePass && !Appls.Any(a => IsStash(a) && !IsServiceCounter(a) && !ServerBuffet(a)
                     && HeldBy(a.E) == Entity.Null && !Reserved.Contains(a.E) && Access(a))) continue;
-                if (Appls.Any(a => !a.IsTable && !ServerBuffet(a) && !Reserved.Contains(a.E)
-                    && ServerReadyTray(HeldBy(a.E), cheese) && TacoPortions(HeldBy(a.E)) > 1 && Access(a))) return true;
+                if (!Appls.Any(a => IsStash(a) && !a.IsTable && !IsServiceCounter(a)
+                    && !ServerBuffet(a) && !Reserved.Contains(a.E)
+                    && ServerReadyTray(HeldBy(a.E), cheese) && TacoPortions(HeldBy(a.E)) > 1 && Access(a))) continue;
+                foreach (var stale in tacoLargerTrayWaitStarted.Keys.Where(t => !EntityManager.Exists(t)).ToList())
+                    tacoLargerTrayWaitStarted.Remove(stale);
+                var tray = HeldBy(source.E);
+                if (!tacoLargerTrayWaitStarted.TryGetValue(tray, out float started))
+                    tacoLargerTrayWaitStarted[tray] = started = Now;
+                // Keep the batch gate at the caller, but never wait forever
+                // on a cook whose planned handoff cannot complete.
+                return Now - started < 6f;
             }
             return false;
         }

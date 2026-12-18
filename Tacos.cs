@@ -89,8 +89,16 @@ namespace ChefBot
                     var buffetTarget = EmptyTacoBuffet();
                     if (buffetTarget != Entity.Null && FinishesTacoOrder(MyHeld(), cheese, buffet: buffetTarget)) return buffetTarget;
                     // Keep the pass for direct service when the order needs several trays.
-                    if (Appls.Any(a => IsServiceCounter(a) && !IsReturnCounter(a)
-                        && ServerReadyTray(HeldBy(a.E), cheese) && WaiterCanReach(a))
+                    var onPass = Appls.Where(a => IsServiceCounter(a) && !IsReturnCounter(a)
+                        && ServerReadyTray(HeldBy(a.E), cheese) && WaiterCanReach(a)).ToList();
+                    // Singles must not strand a full tray in the kitchen while
+                    // the waiter waits for that larger tray to reach the pass.
+                    bool largerReady = ServerReadyTray(MyHeld(), cheese) && TacoPortions(MyHeld()) > 1
+                        || Appls.Any(a => IsStash(a) && !IsServiceCounter(a) && !ServerBuffet(a)
+                            && !a.IsTable && !Reserved.Contains(a.E) && Reachable(a)
+                            && ServerReadyTray(HeldBy(a.E), cheese) && TacoPortions(HeldBy(a.E)) > 1
+                            && GoPath(new HashSet<UnityEngine.Vector2Int>(nav.StandingCells(a.Pos))) != null);
+                    if ((onPass.Count > 0 && (onPass.Any(a => TacoPortions(HeldBy(a.E)) > 1) || !largerReady))
                         || WaiterCoversTacos(cheese)) return Entity.Null;
                     var service = Appls.Where(a => IsServiceCounter(a) && !IsReturnCounter(a) && HeldBy(a.E) == Entity.Null
                         && !Reserved.Contains(a.E) && Reachable(a) && WaiterCanReach(a))

@@ -112,7 +112,7 @@ namespace ChefBot
         bool ServerAvailableSource(Appl a, bool cheese) => EntityManager.Exists(a.E)
             && a.HasHolder && (a.IsTable || IsStash(a) || ServerBuffet(a))
             && ServerReadyTray(HeldBy(a.E), cheese)
-            && !WaitForLargerTacoTray(a, cheese)
+            && (Now < tacoMergeRefusedUntil || !WaitForLargerTacoTray(a, cheese))
             && (!a.IsTable || !ServerTableNeedsTray(a, HeldBy(a.E)))
             && !WaitingForBuffetCustomers(a);
 
@@ -125,6 +125,15 @@ namespace ChefBot
             var demand = OpenTacoDemand();
             return demand.TryGetValue(group, out var counts) && counts[cheese ? 1 : 0] > 0
                 && portions >= counts[cheese ? 1 : 0];
+        }
+
+        // Grab spans multiple frames. Diners can finish the last portion and
+        // replace the meal entity with an empty tray before the check runs.
+        bool ServerTrayDropped(Appl target, Entity carried)
+        {
+            if (MyHeld() != Entity.Null || !EntityManager.Exists(target.E)) return false;
+            var after = HeldBy(target.E);
+            return after == carried || (target.IsTable && IsEmptyTacoTray(after));
         }
 
         IEnumerable<int> ServeReadyTacos(List<Order> orders)
@@ -249,7 +258,7 @@ namespace ChefBot
                         && HeldBy(target.E) == Entity.Null && MyHeld() == carried && ServerReadyTray(carried, cheese))
                     {
                         foreach (var step in Grab(target.E)) yield return step;
-                        delivered = MyHeld() == Entity.Null && HeldBy(target.E) == carried;
+                        delivered = ServerTrayDropped(target, carried);
                     }
                 }
                 finally
@@ -350,7 +359,7 @@ namespace ChefBot
                 || Appls.Any(a => TacoTableFor(a, order.Group) && ServerReadyTray(HeldBy(a.E), cheese))) yield break;
             int portions = IsEmptyTacoTray(tray) ? 0 : TacoPortions(tray);
             foreach (var step in Grab(target.E)) yield return step;
-            R = MyHeld() == Entity.Null && HeldBy(target.E) == tray;
+            R = ServerTrayDropped(target, tray);
             if (R) Log("SERVER tray " + (returning ? "parked counter=" + target.E.Index
                 : "served group=" + order.Group.Index) + " portions=" + portions);
             if (R && !returning) RecordServiceWork("served", tray, target.E);

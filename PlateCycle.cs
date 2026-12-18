@@ -14,7 +14,7 @@ namespace ChefBot
             ? EntityManager.GetComponentData<CItemProvider>(e).ProvidedItem : 0;
         int LiveProviderCount(Entity e) => EntityManager.Exists(e) && EntityManager.HasComponent<CItemProvider>(e)
             ? EntityManager.GetComponentData<CItemProvider>(e).Available : 0;
-        bool DishAvailable(Appl a) => Reachable(a) && !Reserved.Contains(a.E)
+        bool DishAvailable(Appl a) => Reachable(a) && !Reserved.Contains(a.E) && !CleanerOwnsTableWaste(a)
             && !ClaimedByOther("wash:" + a.E.Index) && !ClaimedByOther("clean:" + a.E.Index);
 
         bool StoredDirty(Appl a)

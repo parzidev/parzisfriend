@@ -102,10 +102,15 @@ namespace ChefBot
 
             var source = Appls.Where(a => a.HasHolder && !a.IsBin && !a.IsProvider && !Reserved.Contains(a.E)
                 && (WastePolicy.Bag(a.HeldId) || WastePolicy.Scrap(a.HeldId) || (a.IsTable && a.HeldId == TableRubbish))
-                && !ClaimedByOther("waste:" + a.E.Index) && Reachable(a))
+                && !CleanerOwnsTableWaste(a) && !ClaimedByOther("waste:" + a.E.Index) && Reachable(a))
                 .OrderByDescending(a => a.IsTable).ThenBy(a => (a.Pos - MyPos).sqrMagnitude)
                 .FirstOrDefault(a => WasteBin(WastePolicy.Bag(a.HeldId)) != null);
             if (source == null) yield break;
+            foreach (var step in TakeWasteSource(source)) yield return step;
+        }
+
+        IEnumerable<int> TakeWasteSource(Appl source)
+        {
             var original = source.Held;
             int originalId = source.HeldId;
             string wasteKey = "waste:" + source.E.Index;
@@ -113,7 +118,7 @@ namespace ChefBot
             try
             {
                 foreach (var step in Go(source.E)) yield return step;
-                if (!R || HeldBy(source.E) != original || HeldIdOf(source.E) != originalId || Reserved.Contains(source.E))
+                if (!R || MyHeld() != Entity.Null || CurrentTool() != Entity.Null || HeldBy(source.E) != original || HeldIdOf(source.E) != originalId || Reserved.Contains(source.E))
                 { R = false; yield break; }
                 // Table rubbish is fixed in place. Only the split portion can be carried.
                 if (originalId == TableRubbish && !SplitReady(original))
@@ -126,7 +131,11 @@ namespace ChefBot
                 }
                 foreach (var step in Grab(source.E)) yield return step;
                 if (ItemId(MyHeld()) != (originalId == TableRubbish ? DisposableRubbish : originalId)) { R = false; yield break; }
-                foreach (var step in DropJunk()) yield return step;
+                if (IsFloorCleaner)
+                {
+                    foreach (var step in CleanerDiscardWaste()) yield return step;
+                }
+                else foreach (var step in DropJunk()) yield return step;
             }
             finally { Release(wasteKey); }
         }

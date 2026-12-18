@@ -751,6 +751,7 @@ namespace ChefBot
             Log(cur.Name + " started; pos=" + MyPos.ToString("F2") + " tiles=" + nav.TileCount);
             BuildIndexes();
             float lastIdleLog = 0, lastPrepCheck = 0, lastBinCheck = 0, lastMealCheck = -1f, nextReturnCheck = 0;
+            float nextTrayCheck = 0;
             while (true)
             {
                 Snapshot();
@@ -877,11 +878,6 @@ namespace ChefBot
                 {
                     foreach (var _ in PromptServerOrder(false)) yield return 0;
                     if (R || MyHeld() != Entity.Null) continue;
-                    if (Now >= tacoConsolidateAfter && MenuItems().Contains(TacoPrep.Individual))
-                    {
-                        foreach (var step in ConsolidateTacoTrays()) yield return step;
-                        if (R || MyHeld() != Entity.Null) continue;
-                    }
                 }
 
                 if (doWashJob && !urgentWash)
@@ -930,6 +926,19 @@ namespace ChefBot
                     lastPrepCheck = Now;
                     foreach (var _ in DoPrep()) yield return 0;
                     if (R) { lastPrepCheck = 0; continue; }
+                }
+
+                // Each idle worker checks its own side of the pass. A failed
+                // search in the dining room must not suppress a kitchen search.
+                if ((role == BotRole.Server || role == BotRole.Cook) && Now >= nextTrayCheck
+                    && Now >= tacoConsolidateAfter && Now >= tacoMergeRefusedUntil)
+                {
+                    nextTrayCheck = Now + 1f;
+                    if (MyHeld() == Entity.Null && MenuItems().Contains(TacoPrep.Individual))
+                    {
+                        foreach (var step in ConsolidateTacoTrays()) yield return step;
+                        if (R || MyHeld() != Entity.Null) continue;
+                    }
                 }
 
                 if (!doCook) Status = doServe ? "Waiting for orders" : (doWashJob && LastDirtyOutOfReach > 0 ? LastDirtyOutOfReach + " place(s) with dirty plates are out of reach" : "Waiting for dirty plates");

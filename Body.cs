@@ -74,12 +74,12 @@ namespace ChefBot
         public bool IsDining(Vector3 position) => tiles.TryGetValue(Cell(position), out var t) && t.Type == RoomType.Dining;
         public List<Vector2Int> RoomCells() => tiles.Where(kv => kv.Value.Type != RoomType.NoRoom).Select(kv => kv.Key).ToList();
 
-        public Vector2 SafeMotion(Vector3 me, Vector2 move, IReadOnlyList<Vector3> customers, bool service)
+        public Vector2 SafeMotion(Vector3 me, Vector2 move, IReadOnlyList<Vector3> customers, bool service, bool allowKitchen = false)
         {
             if (service && !IsOutside(me))
             {
                 var next = new Vector3(me.x + move.x * 0.15f, 0, me.z + move.y * 0.15f);
-                if (IsOutside(next) || (!IsKitchen(me) && IsKitchen(next) && Walkable(Cell(next)))) return Vector2.zero;
+                if (IsOutside(next) || (!allowKitchen && !IsKitchen(me) && IsKitchen(next) && Walkable(Cell(next)))) return Vector2.zero;
             }
             foreach (var customer in customers)
             {
