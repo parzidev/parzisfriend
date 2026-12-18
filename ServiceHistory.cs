@@ -45,15 +45,17 @@ namespace ChefBot
             if (state.Contains("blocked") || state.Contains("stuck") || state.Contains("no free") || state.Contains("no path")) row.Blocked += elapsed;
             else if (state.Contains("waiting") || state.Contains("idle")) row.Wait += elapsed;
         }
-        public void Work(float now, int id, string name, string kind, string identity, int amount)
+        public bool Work(float now, int id, string name, string kind, string identity, int amount)
         {
             string key = id + "/" + kind + "/" + identity;
-            if (recent.TryGetValue(key, out var last) && now - last < .75f) return;
+            if (recent.TryGetValue(key, out var last) && now - last < .75f) return false;
             recent[key] = now;
             foreach (var old in recent.Where(p => now - p.Value > 2f).Select(p => p.Key).ToList()) recent.Remove(old);
             var row = Get(id, name);
-            row.Counts[kind] = (row.Counts.TryGetValue(kind, out var count) ? count : 0) + amount;
+            string counter = kind == "collected" ? "cleared" : kind;
+            row.Counts[counter] = (row.Counts.TryGetValue(counter, out var count) ? count : 0) + amount;
             Decision(now, id, name, kind + " +" + amount);
+            return true;
         }
         public string Render(float now)
         {
@@ -84,7 +86,8 @@ namespace ChefBot
         void RecordServiceWork(string kind, Entity item, Entity target = default, int amount = 1)
         {
             if (cur == null || !historyDay || amount <= 0) return;
-            serviceHistory.Work(Now, cur.Index, cur.Name, kind, item + "/" + target, amount);
+            if (serviceHistory.Work(Now, cur.Index, cur.Name, kind, item + "/" + target, amount))
+                ObserveWork(kind, cur.Index, amount);
         }
         void SampleServiceHistory()
         {
@@ -92,6 +95,7 @@ namespace ChefBot
             bool night = HasSingleton<SIsNightTime>();
             if (historyDay && (!layout || night))
             {
+                SaveTraining(true);
                 try
                 {
                     Directory.CreateDirectory(Dump.Dir);
@@ -105,13 +109,24 @@ namespace ChefBot
             if (layout && !night && !historyDay && (historyNight || enabled))
             {
                 serviceHistory = new ServiceHistory(); historyDay = true; historySequence++;
+                StartTrainingDay();
             }
             historyNight = night;
             float elapsed = Math.Min(.25f, Math.Max(0f, Now - historyAt)); historyAt = Now;
             if (historyDay)
                 foreach (var a in agents)
-                    serviceHistory.Sample(Now, a.Index, a.Name, a.Status ?? "", elapsed, enabled && !Time.IsPaused && !a.RemoveMe);
+                {
+                    bool active = enabled && !Time.IsPaused && !a.RemoveMe;
+                    string status = a.Status ?? "";
+                    serviceHistory.Sample(Now, a.Index, a.Name, status, elapsed, active);
+                    if (active && a.Role == BotRole.Server && status.StartsWith("Blocked by traffic", StringComparison.Ordinal))
+                    {
+                        trainingDelays.TryGetValue(a.Index, out float delay);
+                        trainingDelays[a.Index] = Math.Min(8f, delay + elapsed);
+                    }
+                }
         }
-        string ServiceHistoryDump() => serviceHistory.Render(Now);
+        string ServiceHistoryDump() => serviceHistory.Render(Now)
+            + $"TRAINING events={training.Events} updates={training.Updates} points={training.Points} last={lastTrainingEvent} reward={training.LastReward}\n";
     }
 }

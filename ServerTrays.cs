@@ -363,6 +363,7 @@ namespace ChefBot
             if (R) Log("SERVER tray " + (returning ? "parked counter=" + target.E.Index
                 : "served group=" + order.Group.Index) + " portions=" + portions);
             if (R && !returning) RecordServiceWork("served", tray, target.E);
+            if (R && returning) RecordServiceWork("parked", tray, target.E);
             MaintainServerReturnCounter();
         }
 

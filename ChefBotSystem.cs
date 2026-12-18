@@ -41,7 +41,7 @@ namespace ChefBot
             customerQ = GetEntityQuery(typeof(CCustomer), typeof(CPosition));
             doorQ = GetEntityQuery(typeof(SQueueMarker), typeof(CPatience));
             applianceQ = GetEntityQuery(typeof(CAppliance), typeof(CPosition));
-            Debug.Log("[parzisfriend] system initialised. F8 = start/stop bots, F1 = map, F9 = dump kitchen.");
+            Debug.Log("[parzisfriend] system initialised. F8 = start/stop bots, F1 = map, F9 = dump kitchen, F10 = waiter training overlay.");
         }
 
         static float Now => Time_.Now;
@@ -93,6 +93,7 @@ namespace ChefBot
                 if (kb.f8Key.wasPressedThisFrame) SetEnabled(!enabled);
                 HandleControlKeys(kb);
                 if (kb.f9Key.wasPressedThisFrame) Dump.KitchenDump(EntityManager, ServiceHistoryDump());
+                if (kb.f10Key.wasPressedThisFrame) showTraining = !showTraining;
             }
 
             if (!enabled)

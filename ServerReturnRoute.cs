@@ -77,13 +77,14 @@ namespace ChefBot
                     || !LiveReturnRack(rack.E)) { R = false; yield break; }
                 foreach (var step in Grab(source.E)) yield return step;
                 if (MyHeld() != plate) { R = false; yield break; }
+                RecordServiceWork("collected", plate, source.E);
                 foreach (var step in Go(rack.E)) yield return step;
                 if (R && MyHeld() == plate && LiveReturnRack(rack.E))
                     foreach (var step in Grab(rack.E)) yield return step;
                 R = MyHeld() == Entity.Null;
                 if (R)
                 {
-                    RecordServiceWork("cleared", plate, source.E);
+                    RecordServiceWork("unloaded", plate, rack.E);
                     Log("SERVER return-route dish source=" + source.E.Index + " rack=" + rack.E.Index);
                 }
                 else if (MyHeld() == plate)

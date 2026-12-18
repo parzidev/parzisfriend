@@ -73,11 +73,13 @@ namespace ChefBot
             }
         }
 
+        readonly TrainingOverlay trainingOverlay = new TrainingOverlay();
+
         void OnGUI()
         {
-            if (!MapData.Open) return;
             var sys = ChefBotSystem.Instance;
             if (sys == null) return;
+            if (!MapData.Open) { sys.DrawTraining(trainingOverlay); return; }
             if (small == null)
             {
                 small = new GUIStyle(GUI.skin.label) { fontSize = 11, alignment = TextAnchor.MiddleCenter, wordWrap = true, normal = { textColor = new Color(0.25f, 0.19f, 0.15f) } };

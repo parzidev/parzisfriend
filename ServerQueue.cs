@@ -546,6 +546,7 @@ namespace ChefBot
                     yield return 0;
                 }
                 R = em.Exists(candidate) && !em.HasComponent<CGroupReadyToOrder>(candidate);
+                if (R) RecordServiceWork("ordered", candidate, target);
                 if (tacoGate && R)
                 {
                     if (deferred != Entity.Null) deferredDoorGroup = deferred;

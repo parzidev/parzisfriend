@@ -114,6 +114,7 @@ namespace ChefBot
 
         void SetEnabled(bool on)
         {
+            if (enabled && !on && historyDay) SaveTraining(true);
             enabled = on;
             Log("bots " + (on ? "STARTED" : "STOPPED"));
             if (!on) return;

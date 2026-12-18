@@ -312,7 +312,7 @@ namespace ChefBot
             if (Now - hudAt < 0.2f) return;
             hudAt = Now;
             EnsureHud();
-            ChefBotHud.Show = (enabled || Now < hudVisibleUntil) && !MapData.Open;
+            ChefBotHud.Show = (enabled || Now < hudVisibleUntil) && !MapData.Open && !RecordingServer;
             if (!ChefBotHud.Show) return;
             var lines = new List<string>
             {
