@@ -37,7 +37,7 @@ namespace ChefBot
         public bool CookOnly = true;               // old setting, only read for upgrading old files
         public int MaxPlayers = 8;                 // game default is 4
         public bool BotsCountAsPlayers = false;    // false: bots do not raise customers per day / difficulty
-        public List<BotSpec> Bots = new List<BotSpec> { new BotSpec { Role = BotRole.Cook } };
+        public List<BotSpec> Bots = new List<BotSpec> { new BotSpec { Role = BotRole.Cook }, new BotSpec { Role = BotRole.Server } };
         bool botsParsed;
         public bool MopFloors = true;              // an idle dishwasher mops the floors (needs a Mop Bucket)
         public bool EmptyBins = true;              // cooks / dishwashers empty full bins (the bag goes to the outside bin)

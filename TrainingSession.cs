@@ -1,30 +1,31 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using Kitchen;
-using Unity.Entities;
 using UnityEngine;
 
 namespace ChefBot
 {
     public partial class ChefBotSystem
     {
-        // Passive policy evaluation. Nothing in the planner reads these estimates.
+        // This model belongs to the waiter. Adding a dishwasher never resets it.
         readonly TrainingNet training = new TrainingNet();
         readonly Dictionary<int, float> trainingDelays = new Dictionary<int, float>();
         bool trainingLoaded, showTraining = true;
         string lastTrainingEvent = "";
         float lastTrainingTime = -10f;
-        static string TrainingPath => Path.Combine(Dump.Dir, "server-training-v1.bin");
+        static string TrainingPath => Path.Combine(Dump.Dir, "rookie-waiter-v1.bin");
 
         void StartTrainingDay()
         {
             if (!trainingLoaded)
             {
                 training.Load(TrainingPath);
+                washPriority.Load(WashPriorityPath);
                 trainingLoaded = true;
             }
             training.StartDay();
+            washPriority.StartDay();
+            dutyTurns.Clear();
             trainingDelays.Clear();
             lastTrainingEvent = "";
             lastTrainingTime = -10f;
@@ -35,13 +36,15 @@ namespace ChefBot
             if (terminal)
             {
                 training.EndDay();
+                dutyTurns.Clear();
                 trainingDelays.Clear();
             }
-            if (training.Events == 0) return;
+            if (training.Events == 0 && washPriority.Events == 0) return;
             try
             {
                 Directory.CreateDirectory(Dump.Dir);
-                training.Save(TrainingPath);
+                if (training.Events > 0) training.Save(TrainingPath);
+                if (washPriority.Events > 0) washPriority.Save(WashPriorityPath);
             }
             catch (Exception ex) { Debug.LogWarning("[parzisfriend] training save: " + ex.Message); }
         }
@@ -56,39 +59,37 @@ namespace ChefBot
             switch (kind)
             {
                 case "ordered": action = 0; reward = 2; break;
-                case "merged": action = 3; reward = 3; break;
+                case "merged": action = 2; reward = 3; break;
                 case "served": action = 1; reward = 10; break;
                 case "cleared": action = 2; reward = 4; break;
-                case "returned": action = 3; reward = 5; break;
-                case "parked": action = 3; reward = 2; break;
+                case "returned": action = 2; reward = 5; break;
+                case "parked": action = 2; reward = 2; break;
                 case "collected": action = 2; reward = 4; break;
-                case "unloaded": action = 3; reward = 3; break;
+                case "unloaded": action = 2; reward = 3; break;
+                case "washed": action = 3; reward = 8; break;
+                case "restocked": action = 3; reward = 3; break;
                 default: return;
             }
             try
             {
-                int stock = 0, trays = 0, needs = 0;
-                foreach (var a in Appls)
-                {
-                    var item = HeldBy(a.E);
-                    if (item == Entity.Null) continue;
-                    int id = ItemId(item);
-                    if (a.IsTable && (IsEmptyTacoTray(item) || (dirtyIds != null && dirtyIds.Contains(id))
-                        || id == TableRubbish || id == DisposableRubbish)) trays++;
-                    else if (!a.IsTable && id == TacoPrep.Tray) stock += TacoPortions(item);
-                }
-                using (var q = EntityManager.CreateEntityQuery(typeof(CAssignedTable), typeof(CWaitingForItem)))
-                using (var groups = q.ToEntityArray(Unity.Collections.Allocator.TempJob))
-                    foreach (var group in groups)
-                    {
-                        var items = EntityManager.GetBuffer<CWaitingForItem>(group);
-                        for (int i = 0; i < items.Length; i++) if (!items[i].Satisfied) needs++;
-                    }
                 trainingDelays.TryGetValue(bot, out float blocked);
                 trainingDelays.Remove(bot);
                 int points = reward * amount - Math.Min(8, (int)blocked);
-                var state = new[] { waitingAtDoor / 16f, needs / 12f, stock / 16f, trays / 4f, blocked / 8f };
-                training.Observe(bot, state, action, points);
+                if (dutyTurns.TryGetValue(bot, out var turn))
+                {
+                    turn.Blocked += blocked;
+                    if ((turn.Action == DutyPolicy.Wash && (kind == "washed" || kind == "restocked"))
+                        || (turn.Action != DutyPolicy.Wash && (kind == "served" || kind == "ordered")))
+                        turn.Succeeded = true;
+                    training.ShowEvent(turn.State, action, points);
+                }
+                else
+                {
+                    // Forced actions remain examples even after another bot takes over washing.
+                    var state = DutyState(out _, out _);
+                    training.LearnChoice(bot, state, action, DutyPolicy.Outcome(action, true, state, 0, blocked));
+                    training.ShowEvent(state, action, points);
+                }
                 lastTrainingTime = UnityEngine.Time.unscaledTime;
                 lastTrainingEvent = kind;
                 if (training.Events % 20 == 0) SaveTraining(false);

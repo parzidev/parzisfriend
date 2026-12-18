@@ -752,10 +752,21 @@ namespace ChefBot
             BuildIndexes();
             float lastIdleLog = 0, lastPrepCheck = 0, lastBinCheck = 0, lastMealCheck = -1f, nextReturnCheck = 0;
             float nextTrayCheck = 0;
+            float nextWashCheck = 0;
+            bool washedLast = false;
             while (true)
             {
                 Snapshot();
                 Reserved.Clear();
+                bool missedService = role == BotRole.Server && dutyTurns.ContainsKey(cur.Index)
+                    && !FinishDuty(false);
+                if (role == BotRole.Server && ServerHoldingDish())
+                {
+                    foreach (var step in ServerWashTrip()) yield return step;
+                    if (MyHeld() != Entity.Null) foreach (var step in Pause(.4f)) yield return step;
+                    washedLast = true;
+                    continue;
+                }
                 if (role == BotRole.Server) MaintainServerReturnCounter();
                 if (role == BotRole.Cook && !nav.IsKitchen(MyPos))
                 {
@@ -837,6 +848,23 @@ namespace ChefBot
                     foreach (var step in DishCycle()) yield return step;
                     if (R || MyHeld() != Entity.Null) { yield return 0; continue; }
                 }
+
+                // Select a job once, then finish its normal interaction sequence.
+                // A failed service attempt gives an available wash job the next turn.
+                if (role == BotRole.Server && historyDay && ServerOwnsWashing
+                    && (missedService || Now >= nextWashCheck))
+                {
+                    nextWashCheck = Now + .45f;
+                    if (ServerHasWashWork() && ChooseWash(missedService, washedLast))
+                    {
+                        foreach (var step in ServerWashTrip()) yield return step;
+                        washedLast = FinishDuty(R);
+                        nextWashCheck = Now + (washedLast ? .15f : 1.5f);
+                        yield return 0;
+                        continue;
+                    }
+                }
+                washedLast = false;
 
                 // customer orders (servers plate and serve from what the cooks stocked)
                 if (doServe)

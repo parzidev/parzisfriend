@@ -127,6 +127,6 @@ namespace ChefBot
                 }
         }
         string ServiceHistoryDump() => serviceHistory.Render(Now)
-            + $"TRAINING events={training.Events} updates={training.Updates} points={training.Points} last={lastTrainingEvent} reward={training.LastReward}\n";
+            + $"TRAINING washer_updates={washPriority.Updates} events={training.Events} updates={training.Updates} points={training.Points} last={lastTrainingEvent} reward={training.LastReward}\n";
     }
 }

@@ -41,7 +41,7 @@ namespace ChefBot
             customerQ = GetEntityQuery(typeof(CCustomer), typeof(CPosition));
             doorQ = GetEntityQuery(typeof(SQueueMarker), typeof(CPatience));
             applianceQ = GetEntityQuery(typeof(CAppliance), typeof(CPosition));
-            Debug.Log("[parzisfriend] system initialised. F8 = start/stop bots, F1 = map, F9 = dump kitchen, F10 = waiter training overlay.");
+            Debug.Log("[parzisfriend] system initialised. F8 = start/stop bots, F1 = map, F9 = dump kitchen, F10 = rookie waiter overlay.");
         }
 
         static float Now => Time_.Now;
@@ -63,6 +63,9 @@ namespace ChefBot
         void ResetServiceTask(BotAgent a)
         {
             cleanerWasteTrips.Remove(a.Index);
+            serverWashTrips.Remove(a.Index);
+            dutyTurns.Remove(a.Index);
+            trainingDelays.Remove(a.Index);
             cleanerDishSpots.Remove(a.Index);
             if (a.Brain == null && a.Reserved.Count == 0) return;
             a.Brain = null;
@@ -163,6 +166,7 @@ namespace ChefBot
 
             if (!ready && !HasSingleton<SLayout>())
             {
+                ResetServiceTask(a);
                 if (Now - lastClientWarn > 10f)
                 {
                     lastClientWarn = Now;
@@ -187,6 +191,7 @@ namespace ChefBot
 
             if (!HasSingleton<SLayout>() || Time.IsPaused || EntityManager.HasComponent<CUnplacedPlayer>(bot))
             {
+                if (!HasSingleton<SLayout>()) ResetServiceTask(a);
                 a.Body.Reset();
                 Send(InputState.Neutral);
                 return;
@@ -207,12 +212,17 @@ namespace ChefBot
                 return;
             }
             a.ReadyPressed = false; a.ReadyHold = 0;
-            if (a.Brain == null) a.Brain = BrainFor(a.Role).GetEnumerator();
+            if (a.Brain == null)
+            {
+                serverWashTrips.Remove(a.Index);
+                dutyTurns.Remove(a.Index);
+                a.Brain = BrainFor(a.Role).GetEnumerator();
+            }
             a.Body.Reset();
             if (!a.Brain.MoveNext()) a.Brain = null;
             // Grab, interact and turn-to-face also set movement, outside the path follower.
             if (a.Body.MoveWorld.sqrMagnitude > 0 && nav.TileCount > 0)
-                a.Body.MoveWorld = nav.SafeMotion(MyPos, a.Body.MoveWorld, walkingCustomers, UsesServiceNavigation, CleanerWasteNavigation);
+                a.Body.MoveWorld = nav.SafeMotion(MyPos, a.Body.MoveWorld, walkingCustomers, UsesServiceNavigation, CleanerWasteNavigation || ServerWashNavigation);
             Send(a.Body.ToInputState());
         }
 

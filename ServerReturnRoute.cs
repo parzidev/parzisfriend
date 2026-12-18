@@ -54,6 +54,9 @@ namespace ChefBot
                     yield break;
                 }
             }
+            // Dedicated wash staff own their table pickups. The solo waiter
+            // handles plates on its wash trip rather than staging them twice.
+            if (IsServer && (!ServerOwnsWashing || ServerHasWashWork())) yield break;
             var rack = Appls.Where(a => !a.IsTable && !ServerBuffet(a) && !Reserved.Contains(a.E)
                     && IsRackAppl(a) && RackHasRoom(a) && !ClaimedByOther("wash:" + a.E.Index)
                     && !ClaimedByOther("clean:" + a.E.Index) && ServerPath(a, false) != null)

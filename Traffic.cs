@@ -38,7 +38,7 @@ namespace ChefBot
             var blocked = MovementTraffic();
             var allowed = new HashSet<Vector2Int>(goals);
             allowed.ExceptWith(blocked);
-            if (UsesServiceNavigation) return nav.ServicePath(MyPos, allowed, CleanerWasteNavigation, blocked);
+            if (UsesServiceNavigation) return nav.ServicePath(MyPos, allowed, CleanerWasteNavigation || ServerWashNavigation, blocked);
             // A cook already at work must not route out through the dining room.
             if (cur != null && cur.Role == BotRole.Cook && nav.IsKitchen(MyPos))
             {
@@ -83,7 +83,7 @@ namespace ChefBot
             var candidates = nav.RoomCells().Where(c => FlatDistance(Nav.Center(c), me) > 0.1f
                 && FlatDistance(Nav.Center(c), me) < 2.1f
                 && !nav.IsOutside(Nav.Center(c))
-                && (!UsesServiceNavigation || nav.IsDining(Nav.Center(c)))
+                && (!UsesServiceNavigation || ServerWashNavigation || nav.IsDining(Nav.Center(c)))
                 && (cur == null || cur.Role != BotRole.Cook || !nav.IsKitchen(me) || nav.IsKitchen(Nav.Center(c)))
                 && !agents.Any(a => a != cur && HasInteractionPosition(a.Me) && FlatDistance(PosOf(a.Me), Nav.Center(c)) < 0.8f)
                 && (obstacles.Count == 0 || obstacles.Min(p => FlatDistance(p, Nav.Center(c))) > clearance + 0.15f))

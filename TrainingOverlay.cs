@@ -10,14 +10,14 @@ namespace ChefBot
         static readonly Color Rust = new Color(.78f, .27f, .16f);
         static readonly Color Gold = new Color(1f, .708f, .146f);
         static readonly Color Rule = new Color(.83f, .76f, .63f);
-        static readonly string[] TrIn = { "Sıra", "Sipariş", "Stok", "Tepsi", "Trafik" };
-        static readonly string[] EnIn = { "Queue", "Orders", "Stock", "Trays", "Traffic" };
-        static readonly string[] TrOut = { "Sipariş al", "Servis et", "Topla", "Yerleştir" };
-        static readonly string[] EnOut = { "Order", "Serve", "Clear", "Put away" };
+        static readonly string[] TrIn = { "Sıra", "Sipariş", "Temiz", "Kirli", "Aciliyet" };
+        static readonly string[] EnIn = { "Queue", "Orders", "Clean", "Dirty", "Urgency" };
+        static readonly string[] TrOut = { "Sipariş al", "Servis et", "Topla", "Yıka" };
+        static readonly string[] EnOut = { "Order", "Serve", "Clear", "Wash" };
         GUIStyle heading, label, right, score, value;
         int lastCount = -1, lastPoints, lastUpdate;
         bool lastLanguage;
-        string points, updates, delta, caption;
+        string points, updates, delta, caption, lastKind;
 
         static GUIStyle Style(int size, TextAnchor anchor)
         {
@@ -83,6 +83,10 @@ namespace ChefBot
         {
             switch (kind)
             {
+                case "choice": return tr ? "Görev seçti" : "Chose a task";
+                case "retry": return tr ? "Tekrar deneyecek" : "Will retry";
+                case "washed": return tr ? "Tabağı yıkadı" : "Washed a plate";
+                case "restocked": return tr ? "Tabağı rafa koydu" : "Restocked a plate";
                 case "ordered": return tr ? "Sipariş aldı" : "Took an order";
                 case "served": return tr ? "Servis yaptı" : "Served a meal";
                 case "cleared": return tr ? "Tepsiyi topladı" : "Cleared a tray";
@@ -105,8 +109,9 @@ namespace ChefBot
                 score = Style(22,TextAnchor.MiddleRight);
                 value = Style(17,TextAnchor.MiddleLeft);
             }
-            if (lastCount != net.Events || lastLanguage != tr || lastPoints != net.Points || lastUpdate != net.Updates)
+            if (lastCount != net.Events || lastLanguage != tr || lastPoints != net.Points || lastUpdate != net.Updates || lastKind != kind)
             {
+                lastKind = kind;
                 lastCount = net.Events; lastLanguage = tr; lastPoints = net.Points; lastUpdate = net.Updates;
                 points = net.Points + (tr ? " puan" : " pts");
                 updates = net.Updates + (tr ? " güncelleme" : " updates");
@@ -130,7 +135,8 @@ namespace ChefBot
                 Text(197,9,145,28,updates,right,Jade);
                 Fill(17,44,326,1,Rule);
                 float age = UnityEngine.Time.unscaledTime - eventTime;
-                bool live = net.Events > 0;
+                bool showReward = kind != "choice" && kind != "retry" && net.Events > 0;
+                bool live = !string.IsNullOrEmpty(kind);
                 float pulse = live && age >= 0 && age < 1.4f ? age*1.75f : -1;
                 for (int i=0; i<5; i++)
                     for (int j=0; j<6; j++)
@@ -157,7 +163,7 @@ namespace ChefBot
                 }
                 Fill(17,204,326,1,Rule);
                 Text(18,209,163,33,caption,label,Ink);
-                if (live) Text(184,209-5*Mathf.Clamp01(1-age*2),48,33,delta,value,net.LastReward<0 ? Rust : Jade);
+                if (showReward) Text(184,209-5*Mathf.Clamp01(1-age*2),48,33,delta,value,net.LastReward<0 ? Rust : Jade);
                 Text(234,209,108,33,points,score,Ink);
             }
             finally { GUI.depth=oldDepth; GUI.matrix=oldMatrix; GUI.color=oldColor; }

@@ -4,7 +4,7 @@ using System.IO;
 
 namespace ChefBot
 {
-    // Online on-policy TD(0); each bot owns one unfinished transition.
+    // Observation TD(0) and immediate contextual-bandit choice learning.
     internal sealed class TrainingNet
     {
         const float Rate = .025f, Discount = .9f, RewardScale = 20f;
@@ -37,20 +37,82 @@ namespace ChefBot
             for (int j = 0; j < 6; j++) { float sum = b1[j]; for (int i = 0; i < 5; i++) sum += x[i] * w1[i,j]; h[j] = (float)Math.Tanh(sum); }
             for (int a = 0; a < 4; a++) { float sum = b2[a]; for (int j = 0; j < 6; j++) sum += h[j] * w2[j,a]; y[a] = sum; }
         }
-        void Train(Pending previous, float target)
+        void Train(Pending previous, float target, bool choice = false)
         {
             float[] h, y; Forward(previous.X, out h, out y);
             float error = Clip(target - y[previous.A], 2f);
+            float rate = Rate;
+            if (choice)
+            {
+                float norm = 1; foreach (float value in h) norm += value * value;
+                rate = .3f / norm;
+            }
             // Hidden gradients use the output weights from before this update.
             for (int j = 0; j < 6; j++)
             {
                 float gradient = error * w2[j,previous.A] * (1 - h[j] * h[j]);
-                for (int i = 0; i < 5; i++) w1[i,j] = Clip(w1[i,j] + Rate * gradient * previous.X[i], 10);
-                b1[j] = Clip(b1[j] + Rate * gradient, 10);
-                w2[j,previous.A] = Clip(w2[j,previous.A] + Rate * error * h[j], 10);
+                for (int i = 0; i < 5; i++) w1[i,j] = Clip(w1[i,j] + rate * gradient * previous.X[i], 10);
+                b1[j] = Clip(b1[j] + rate * gradient, 10);
+                w2[j,previous.A] = Clip(w2[j,previous.A] + rate * error * h[j], 10);
             }
-            b2[previous.A] = Clip(b2[previous.A] + Rate * error, 10);
+            b2[previous.A] = Clip(b2[previous.A] + rate * error, 10);
             if (Updates < int.MaxValue) Updates++;
+        }
+        static float[] State(float[] state)
+        {
+            if (state == null || state.Length != 5) throw new ArgumentException("Expected five inputs.", "state");
+            var x = new float[5];
+            for (int i = 0; i < 5; i++)
+            {
+                if (!Finite(state[i])) throw new ArgumentException("Inputs must be finite.", "state");
+                x[i] = Clip(state[i], 1);
+            }
+            return x;
+        }
+        static void ValidateAction(int action)
+        {
+            if (action < 0 || action >= 4) throw new ArgumentOutOfRangeException("action");
+        }
+        public void Preview(float[] state, int action)
+        {
+            var x = State(state); ValidateAction(action);
+            Inputs = x; Action = action; Refresh();
+        }
+        public int Choose(float[] state, int allowedMask, double exploreRoll, double choiceRoll)
+        {
+            var x = State(state);
+            if (allowedMask <= 0 || (allowedMask & ~15) != 0) throw new ArgumentOutOfRangeException("allowedMask");
+            if (double.IsNaN(exploreRoll) || exploreRoll < 0 || exploreRoll >= 1) throw new ArgumentOutOfRangeException("exploreRoll");
+            if (double.IsNaN(choiceRoll) || choiceRoll < 0 || choiceRoll >= 1) throw new ArgumentOutOfRangeException("choiceRoll");
+            float[] h, y; Forward(x, out h, out y);
+            int best = -1, count = 0;
+            for (int a = 0; a < 4; a++) if ((allowedMask & (1 << a)) != 0)
+            {
+                count++; if (best < 0 || y[a] > y[best]) best = a;
+            }
+            double epsilon = .05 + .30 / (1 + Updates / 200.0);
+            if (exploreRoll < epsilon)
+            {
+                int index = (int)(choiceRoll * count);
+                for (int a = 0; a < 4; a++) if ((allowedMask & (1 << a)) != 0 && index-- == 0) { best = a; break; }
+            }
+            Inputs = x; Hidden = h; Outputs = y; Action = best;
+            return best;
+        }
+        public void LearnChoice(int bot, float[] state, int action, float reward)
+        {
+            var x = State(state); ValidateAction(action);
+            if (!Finite(reward)) throw new ArgumentException("Reward must be finite.", "reward");
+            // The supplied reward belongs to this choice; there is no delayed transition.
+            Train(new Pending { X = x, A = action }, Clip(reward, 1), true);
+            Inputs = x; Action = action; Refresh();
+        }
+        public void ShowEvent(float[] inputs, int action, int points)
+        {
+            Preview(inputs, action);
+            long total = (long)Points + points;
+            LastReward = points; Points = (int)Math.Max(int.MinValue, Math.Min(int.MaxValue, total));
+            if (Events < int.MaxValue) Events++;
         }
         public void Observe(int bot, float[] inputs, int action, int points)
         {

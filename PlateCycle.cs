@@ -14,7 +14,7 @@ namespace ChefBot
             ? EntityManager.GetComponentData<CItemProvider>(e).ProvidedItem : 0;
         int LiveProviderCount(Entity e) => EntityManager.Exists(e) && EntityManager.HasComponent<CItemProvider>(e)
             ? EntityManager.GetComponentData<CItemProvider>(e).Available : 0;
-        bool DishAvailable(Appl a) => Reachable(a) && !Reserved.Contains(a.E) && !CleanerOwnsTableWaste(a)
+        bool DishAvailable(Appl a) => Reachable(a) && (!ServerWashNavigation || ServerDishReachable(a)) && !Reserved.Contains(a.E) && !CleanerOwnsTableWaste(a)
             && !ClaimedByOther("wash:" + a.E.Index) && !ClaimedByOther("clean:" + a.E.Index);
 
         bool StoredDirty(Appl a)
@@ -62,8 +62,8 @@ namespace ChefBot
             }
             if (Appls.Any(a => a.E != source.E && CanWashAt(a, dirty))) return true;
             var rack = FindRackFor();
-            if (!IsRackAppl(source) && rack != null && rack.E != source.E) return true;
-            return source.IsTable && FreeStash(MyPos) != Entity.Null;
+            if (!ServerWashNavigation && !IsRackAppl(source) && rack != null && rack.E != source.E) return true;
+            return !ServerWashNavigation && source.IsTable && FreeStash(MyPos) != Entity.Null;
         }
 
         bool PlatesUrgent()
@@ -98,11 +98,12 @@ namespace ChefBot
                 && DishAvailable(a) && PlatePolicy.CanReturn(id, a.Prov.ProvidedItem != 0 ? a.Prov.ProvidedItem : a.Prov.DefaultProvidedItem,
                     a.Prov.Available, a.Prov.Maximum, a.Prov.PreventReturns)).OrderBy(a => (a.Pos - MyPos).sqrMagnitude))
             {
+                var plate = MyHeld();
                 string key = "clean:" + a.E.Index;
                 Claim(key);
                 try { foreach (var _ in PutOn(a.E)) yield return 0; }
                 finally { Release(key); }
-                if (R) yield break;
+                if (R) { RecordServiceWork("restocked", plate, a.E); yield break; }
                 if (ItemId(MyHeld()) != id) { R = false; yield break; }
             }
             foreach (var _ in ParkDish()) yield return 0;
@@ -122,7 +123,7 @@ namespace ChefBot
                     {
                         if (EntityManager.HasComponent<CIsInactive>(a.E))
                             foreach (var _ in Work(a.E, () => !EntityManager.HasComponent<CIsInactive>(a.E), 2f)) yield return 0;
-                        R = true;
+                        R = !EntityManager.HasComponent<CIsInactive>(a.E);
                         yield break;
                     }
                     else foreach (var _ in Work(a.E, () => CleanIds().Contains(LiveProviderItem(a.E)), 30f)) yield return 0;
@@ -160,6 +161,7 @@ namespace ChefBot
                 foreach (var _ in Grab(source)) yield return 0;
                 R = dirtyIds.Contains(ItemId(MyHeld()));
                 if (!R) yield break;
+                if (src.IsTable) RecordServiceWork("collected", MyHeld(), source);
             }
             int dirty = ItemId(MyHeld());
             if (!dirtyIds.Contains(dirty)) { R = false; yield break; }
@@ -176,7 +178,7 @@ namespace ChefBot
                 if (!R || !dirtyIds.Contains(dirty)) { R = false; yield break; }
             }
             Snapshot();
-            if (allowRack && (!PlatesUrgent() || !Appls.Any(a => CanWashAt(a, dirty))))
+            if (allowRack && !ServerWashNavigation && (!PlatesUrgent() || !Appls.Any(a => CanWashAt(a, dirty))))
             {
                 var rack = FindRackFor();
                 if (rack != null && DishAvailable(rack) && rack.E != source)
@@ -219,7 +221,7 @@ namespace ChefBot
                 foreach (var _ in Grab(sink.E)) yield return 0;
                 if (MyHeld() != Entity.Null) { R = false; yield break; }
                 // Load a batch when dishes are plentiful, but never wait for a batch while low.
-                if (BulkWasher(sink) && LiveProviderCount(sink.E) < sink.Prov.Maximum && !PlatesUrgent()
+                if (!ServerWashNavigation && BulkWasher(sink) && LiveProviderCount(sink.E) < sink.Prov.Maximum && !PlatesUrgent()
                     && Appls.Any(a => a.IsTable && DishAvailable(a) && LiveDishSource(a.E)))
                 { R = true; yield break; }
                 foreach (var _ in FinishWasher(sink, dirty, automatic)) yield return 0;
@@ -259,16 +261,15 @@ namespace ChefBot
                 finally { Release(key); }
                 yield break;
             }
-            var table = Appls.Where(a => a.IsTable && DishAvailable(a) && LiveDishSource(a.E) && DishDestination(a))
-                .OrderBy(a => (a.Pos - MyPos).sqrMagnitude).FirstOrDefault();
-            if (table != null && !DishNeedsClearing(table.HeldId) && cfg.UseTray && !PlatesUrgent() && Now > trayDisabledUntil && CurrentTool() == Entity.Null
+            var tables = Appls.Where(a => a.IsTable && DishAvailable(a) && LiveDishSource(a.E) && DishDestination(a))
+                .OrderBy(a => (a.Pos - MyPos).sqrMagnitude).ToList();
+            var table = tables.FirstOrDefault();
+            if (!ServerWashNavigation && table != null && !DishNeedsClearing(table.HeldId) && cfg.UseTray && !PlatesUrgent() && Now > trayDisabledUntil && CurrentTool() == Entity.Null
                 && FindTrayStand() != null && DirtyPlateCount() >= 2 && RackRoomTotal() >= 2)
             { foreach (var _ in DoTrayRound()) yield return 0; yield break; }
             if (table != null)
             {
-                string tableKey = "wash:" + table.E.Index; Claim(tableKey);
-                try { foreach (var _ in DoWash(table.E, false, true)) yield return 0; }
-                finally { Release(tableKey); }
+                foreach (var step in WashFromTable(tables)) yield return step;
                 yield break;
             }
             foreach (var a in Appls.Where(DishAvailable))
