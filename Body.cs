@@ -59,12 +59,29 @@ namespace ChefBot
 
         readonly Dictionary<Vector2Int, TileInfo> tiles = new Dictionary<Vector2Int, TileInfo>();
         readonly HashSet<Vector2Int> kitchenCells = new HashSet<Vector2Int>();
+        readonly Dictionary<(Vector2Int, Vector2Int), bool> crossings = new Dictionary<(Vector2Int, Vector2Int), bool>();
         Func<Vector3, bool> isBlocked;
         public Func<Vector3, Vector3, bool> CanReach;   // the game's own 'can this tile interact with that tile' rule
 
         public static Vector2Int Cell(Vector3 p) => new Vector2Int(Mathf.RoundToInt(p.x), Mathf.RoundToInt(p.z));
         public static Vector3 Center(Vector2Int c) => new Vector3(c.x, 0f, c.y);
 
+        // Stable navigation topology; never consult dynamic appliance/customer blockers.
+        public string RouteTopology()
+        {
+            var text = new System.Text.StringBuilder();
+            foreach (var pair in tiles.OrderBy(p => p.Key.x).ThenBy(p => p.Key.y))
+            {
+                var c = pair.Key; var t = pair.Value;
+                text.Append(c.x).Append(',').Append(c.y).Append(':').Append((int)t.Type).Append(':').Append(t.Room).Append(':');
+                foreach (var d in Dirs) text.Append(t.Raw.Reachability[d.x, d.y] ? '1' : '0');
+                text.Append(';');
+            }
+            foreach (var pair in crossings.OrderBy(p => p.Key.Item1.x).ThenBy(p => p.Key.Item1.y)
+                .ThenBy(p => p.Key.Item2.x).ThenBy(p => p.Key.Item2.y))
+                text.Append(pair.Key.Item1).Append('>').Append(pair.Key.Item2).Append(pair.Value ? 'd' : 'w').Append(';');
+            return text.ToString();
+        }
         public int TileCount => tiles.Count;
         public bool IsKitchen(Vector3 position) => kitchenCells.Contains(Cell(position));
         bool OutsideCell(Vector2Int c) => !tiles.TryGetValue(c, out var t)
@@ -91,10 +108,20 @@ namespace ChefBot
             return move;
         }
 
-        public void Rebuild(DynamicBuffer<CLayoutRoomTile> buf, Func<Vector3, bool> blocked)
+        public void Rebuild(DynamicBuffer<CLayoutRoomTile> buf, Func<Vector3, bool> blocked,
+            DynamicBuffer<CLayoutFeature> features)
         {
             tiles.Clear();
             kitchenCells.Clear();
+            crossings.Clear();
+            for (int i = 0; features.IsCreated && i < features.Length; i++)
+            {
+                var feature = features[i];
+                var a = Cell(feature.Tile1);
+                var b = Cell(feature.Tile2);
+                // A serving hatch allows interaction through the wall, never walking.
+                crossings[(a, b)] = crossings[(b, a)] = feature.Type.IsDoor();
+            }
             isBlocked = blocked;
             for (int i = 0; i < buf.Length; i++)
             {
@@ -117,11 +144,12 @@ namespace ChefBot
             return true;
         }
 
-        bool CanStep(Vector2Int from, Vector2Int to)
+        internal bool CanStep(Vector2Int from, Vector2Int to)
         {
             if (!tiles.TryGetValue(to, out var b) || !Walkable(to)) return false;
             // A bot nudged one cell off the recorded layout can step back in.
             if (!tiles.TryGetValue(from, out var a)) return !OutsideCell(to);
+            if (crossings.TryGetValue((from, to), out bool door)) return door;
             if (a.Room == b.Room) return true;
             int dx = to.x - from.x, dz = to.y - from.y;
             return a.Raw.Reachability[dx, dz];

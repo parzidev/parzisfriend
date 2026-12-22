@@ -44,15 +44,29 @@ namespace ChefBot
             }
             float started = Now;
             int before = DishesOnTable(table);
+            int afterPickup = before;
+            float pickupElapsed = 0;
+            void OnPickup()
+            {
+                afterPickup = DishesOnTable(table);
+                pickupElapsed = Now - started;
+            }
             string key = "wash:" + table.E.Index;
             Claim(key);
-            try { foreach (var step in DoWash(table.E, false, true)) yield return step; }
+            try { foreach (var step in DoWash(table.E, false, true, OnPickup)) yield return step; }
             finally { Release(key); }
-            if (state == null || !historyDay || !EntityManager.Exists(table.E)) yield break;
-            int left = DishesOnTable(table);
-            bool success = R && left < before;
-            float benefit = success ? .5f + (left == 0 ? .2f + .3f * state[0] : 0f) : -.4f;
-            washPriority.LearnChoice(cur.Index, state, choice, benefit - Math.Min(.45f, (Now-started)*.025f));
+            // A blocked approach is not a failed choice between tables.
+            if (afterPickup == before && MyHeld() == Entity.Null)
+            {
+                foreach (var step in Pause(.35f)) yield return step;
+                yield break;
+            }
+            if (state == null || !historyDay) yield break;
+            // Rank the table by the actual pickup. Deposit and machine timing
+            // have separate outcomes and may deliberately defer washing.
+            bool success = afterPickup < before;
+            float benefit = success ? .5f + (afterPickup == 0 ? .2f + .3f * state[0] : 0f) : -.4f;
+            washPriority.LearnChoice(cur.Index, state, choice, benefit - Math.Min(.45f, (success ? pickupElapsed : Now - started)*.025f));
             washPriority.ShowEvent(state, choice, success ? 1 : 0);
             if (washPriority.Events % 20 == 0) SaveTraining(false);
         }

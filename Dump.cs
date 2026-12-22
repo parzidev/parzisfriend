@@ -181,6 +181,10 @@ namespace ChefBot
                     if (em.HasComponent<CItemProvider>(e))
                     {
                         var provider = em.GetComponentData<CItemProvider>(e);
+                        if (a.ID == -823922901)
+                            sb.AppendLine($"DISHWASHER e={e.Index} count={provider.Available}/{provider.Maximum} item={provider.ProvidedItem} inactive={em.HasComponent<CIsInactive>(e)}");
+                        if (a.ID == 1313469794)
+                            sb.AppendLine($"PLATE_RACK e={e.Index} count={provider.Available}/{provider.Maximum} item={provider.ProvidedItem}");
                         if (provider.DefaultProvidedItem == TacoPrep.EmptyTray || provider.ProvidedItem == TacoPrep.EmptyTray)
                             sb.AppendLine($"TACO_RACK e={e.Index} count={provider.Available}/{provider.Maximum} preventReturns={provider.PreventReturns}");
                     }

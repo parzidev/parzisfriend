@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Kitchen;
 using Unity.Entities;
+using UnityEngine;
 
 namespace ChefBot
 {
@@ -245,8 +246,7 @@ namespace ChefBot
                 var ready = groups.Where(g => !EntityManager.HasComponent<CGroupPromptedForOrder>(g)
                         && (g == current || !ClaimedByOther("server:group:" + g.Index)))
                     .OrderBy(ServerSeconds).ThenBy(g => serverArrival[g]).ThenBy(g => g.Index)
-                    .Where(g => !reachableOnly || Appls.Any(a => TacoTableFor(a, g)
-                        && HasInteractionPosition(a.E) && ServerPath(a, false) != null));
+                    .Where(g => !reachableOnly || OrderTarget(g) != null);
                 var first = ready.FirstOrDefault();
                 // Group size only estimates work until the order is known. Never
                 // delay the same group twice or change the emergency-pair rule.
@@ -416,6 +416,27 @@ namespace ChefBot
                 || ServerPromptBlocked("no spare stock for manual service");
         }
 
+        // For every table interaction, approach an
+        // unobstructed edge of the table itself, never a guest's chair.
+        List<Vector3> OrderPath(HashSet<Vector2Int> goals)
+        {
+            var blocked = MovementTraffic();
+            blocked.UnionWith(occupiedSeats);
+            return nav.ServicePath(MyPos, goals, false, blocked);
+        }
+
+        Appl OrderTarget(Entity group)
+        {
+            var em = EntityManager;
+            if (!em.HasComponent<CAssignedTable>(group)) return null;
+            var table = em.GetComponentData<CAssignedTable>(group).Table;
+            var set = em.HasComponent<CPartOfTableSet>(table) ? em.GetComponentData<CPartOfTableSet>(table).TableSet : table;
+            return Appls.Where(a => a.IsTable && HasInteractionPosition(a.E) && (a.E == table || a.E == set ||
+                    (em.HasComponent<CPartOfTableSet>(a.E) && em.GetComponentData<CPartOfTableSet>(a.E).TableSet == set)))
+                .Select(a => new { Table = a, Path = OrderPath(ServiceCells(a.E, a.Pos)) })
+                .Where(a => a.Path != null).OrderBy(a => a.Path.Count).Select(a => a.Table).FirstOrDefault();
+        }
+
         bool ServerPromptTableMatches(Entity candidate, Entity table, Entity target)
         {
             var em = EntityManager;
@@ -429,13 +450,62 @@ namespace ChefBot
                 && em.GetComponentData<CPartOfTableSet>(target).TableSet == set);
         }
 
-        IEnumerable<int> PromptServerOrder(bool criticalOnly)
+        sealed class ServerPromptChoice
+        {
+            internal Entity Candidate, WindowFirst;
+        }
+
+        ServerPromptChoice SelectServerPrompt(bool criticalOnly, bool allowWindow)
+        {
+            Entity candidate;
+            Entity windowFirst = Entity.Null;
+            var em = EntityManager;
+            ObserveServerGroups();
+            var opened = ServerOpenGroups();
+            float openSeconds = opened.Select(ServerSeconds).DefaultIfEmpty(float.PositiveInfinity).Min();
+            using (var q = em.CreateEntityQuery(typeof(CGroupReadyToOrder), typeof(CAssignedTable)))
+            using (var groups = q.ToEntityArray(Unity.Collections.Allocator.TempJob))
+                candidate = groups.Where(g => !em.HasComponent<CGroupPromptedForOrder>(g)
+                        && !ClaimedByOther("server:group:" + g.Index))
+                    .Where(g => !criticalOnly || ServerCritical(g))
+                    .Where(g => opened.Count == 0 || (ServerCritical(g) && ServerSeconds(g) < openSeconds))
+                    .OrderBy(g => ServerCritical(g) ? 0 : 1)
+                    .ThenBy(g => ServerCritical(g) ? ServerSeconds(g) : serverArrival[g])
+                    .ThenByDescending(ServerConsumed).ThenBy(g => g.Index).FirstOrDefault(g => OrderTarget(g) != null);
+            if (candidate == Entity.Null && allowWindow && opened.Count > 0)
+            {
+                using (var q = em.CreateEntityQuery(typeof(CGroupReadyToOrder), typeof(CAssignedTable)))
+                using (var groups = q.ToEntityArray(Unity.Collections.Allocator.TempJob))
+                    candidate = groups.Where(g => !em.HasComponent<CGroupPromptedForOrder>(g)
+                            && !ClaimedByOther("server:group:" + g.Index))
+                        .OrderBy(g => windowTrial != null && g == windowTrial.Second ? 0 : 1)
+                        .ThenBy(ServerSeconds).ThenBy(g => serverArrival[g]).FirstOrDefault(g => OrderTarget(g) != null);
+                var first = opened.OrderBy(ServerSeconds).FirstOrDefault();
+                if (candidate == Entity.Null || first == Entity.Null || !TryOrderWindow(first, candidate)) return null;
+                windowFirst = first;
+            }
+            if (candidate == Entity.Null) return null;
+            if (opened.Count > 0 && windowFirst == Entity.Null)
+            {
+                if (ServerCritical(candidate)) ForceOrderWindow(candidate); // settle only this candidate's forced wait
+                else
+                {
+                    var first = opened.OrderBy(ServerSeconds).FirstOrDefault();
+                    if (first == Entity.Null || !TryOrderWindow(first, candidate)) return null;
+                    windowFirst = first;
+                }
+            }
+            return new ServerPromptChoice { Candidate = candidate, WindowFirst = windowFirst };
+        }
+
+        IEnumerable<int> PromptServerOrder(bool criticalOnly, Action committed = null, ServerPromptChoice prepared = null, bool allowWindow = true)
         {
             R = false;
             if (Now < serverPromptAfter || ClaimedByOther("server:prompt")) yield break;
             Snapshot();
             bool tacoGate = IsServer && MenuItems().Contains(TacoPrep.Individual);
             if (tacoGate && MyHeld() != Entity.Null) yield break;
+            if (!tacoGate && StartedMealGroup() != Entity.Null) yield break;
             // ServeReadyTacos handles routine clearing after the first prompt.
             // Food left on the buffet must still be removed before any new group.
             if ((!tacoGate || Appls.Any(StaleBuffetTray)) && MyHeld() == Entity.Null)
@@ -449,6 +519,7 @@ namespace ChefBot
             var em = EntityManager;
             Entity candidate;
             Entity deferred = Entity.Null;
+            Entity windowFirst = Entity.Null;
             if (tacoGate)
             {
                 candidate = NextTacoGroup(true);
@@ -476,49 +547,57 @@ namespace ChefBot
             }
             else
             {
-                ObserveServerGroups();
+                var choice = prepared ?? SelectServerPrompt(criticalOnly, allowWindow && criticalOnly);
+                if (choice == null) yield break;
+                candidate = choice.Candidate;
+                windowFirst = choice.WindowFirst;
+                if (!em.Exists(candidate) || !em.HasComponent<CAssignedTable>(candidate)
+                    || !em.HasComponent<CGroupReadyToOrder>(candidate)
+                    || em.HasComponent<CGroupPromptedForOrder>(candidate)
+                    || ClaimedByOther("server:group:" + candidate.Index)) yield break;
                 var opened = ServerOpenGroups();
-                if (opened.Count >= 2) yield break;
-                float openSeconds = opened.Select(ServerSeconds).DefaultIfEmpty(float.PositiveInfinity).Min();
-                using (var q = em.CreateEntityQuery(typeof(CGroupReadyToOrder), typeof(CAssignedTable)))
-                using (var groups = q.ToEntityArray(Unity.Collections.Allocator.TempJob))
-                    candidate = groups.Where(g => !em.HasComponent<CGroupPromptedForOrder>(g)
-                            && !ClaimedByOther("server:group:" + g.Index))
-                        .Where(g => !criticalOnly || ServerCritical(g))
-                        .Where(g => opened.Count == 0 || (ServerCritical(g) && ServerSeconds(g) < openSeconds))
-                        .OrderBy(g => ServerCritical(g) ? 0 : 1)
-                        .ThenBy(g => ServerCritical(g) ? ServerSeconds(g) : serverArrival[g])
-                        .ThenByDescending(ServerConsumed).ThenBy(g => g.Index).FirstOrDefault();
-                if (candidate == Entity.Null) yield break;
+                if (opened.Count > 0 && !ServerCritical(candidate)
+                    && (windowFirst == Entity.Null || !opened.Contains(windowFirst) || !CanUseWindow(windowFirst))) yield break;
             }
+
+            var promptTrial = windowTrials.FirstOrDefault(t => t.Second == candidate && !t.Admitted);
             string key = "server:group:" + candidate.Index;
             Claim("server:prompt"); Claim(key);
             try
             {
                 var table = em.GetComponentData<CAssignedTable>(candidate).Table;
-                var set = em.HasComponent<CPartOfTableSet>(table) ? em.GetComponentData<CPartOfTableSet>(table).TableSet : table;
-                var target = Appls.Where(a => a.IsTable && (a.E == table || a.E == set ||
-                    (em.HasComponent<CPartOfTableSet>(a.E) && em.GetComponentData<CPartOfTableSet>(a.E).TableSet == set)))
-                    .Where(a => HasInteractionPosition(a.E) && ServerPath(a, false) != null)
-                    .OrderBy(a => (PosOf(a.E) - MyPos).sqrMagnitude).Select(a => a.E).FirstOrDefault();
-                if (target == Entity.Null) yield break;
+                var edge = OrderTarget(candidate);
+                if (edge == null) yield break;
+                var target = edge.E;
+                bool promptCommitted = false;
                 Status = "Taking order";
-                foreach (var _ in Go(target)) yield return 0;
+                foreach (var _ in Go(target, takingOrder: true))
+                {
+                    if (!promptCommitted && body.MoveWorld.sqrMagnitude > .0001f)
+                    { committed?.Invoke(); promptCommitted = true; }
+                    yield return 0;
+                }
                 if (!R) yield break;
+                if (promptTrial != null && !windowTrials.Contains(promptTrial)) yield break;
                 R = false;
                 if (!em.Exists(candidate) || !em.HasComponent<CAssignedTable>(candidate) ||
                     em.GetComponentData<CAssignedTable>(candidate).Table != table ||
                     !em.HasComponent<CGroupReadyToOrder>(candidate)) yield break;
                 if (tacoGate && !ServerPromptTableMatches(candidate, table, target)) yield break;
                 Snapshot();
+                if (!tacoGate && StartedMealGroup() != Entity.Null) yield break;
                 var currentOpen = ServerOpenGroups();
-                if (currentOpen.Count >= 2 || (currentOpen.Count > 0 && !ServerCritical(candidate) && !(tacoGate && ParallelTacoPrompt(candidate)))) yield break;
+                if (tacoGate && currentOpen.Count >= 2) yield break;
+                if (currentOpen.Count > 0 && !ServerCritical(candidate) && !(tacoGate && ParallelTacoPrompt(candidate))
+                    && (windowFirst == Entity.Null || !currentOpen.Contains(windowFirst) || !CanUseWindow(windowFirst))) yield break;
+                if (!tacoGate && ServerCritical(candidate))
+                    ForceOrderWindow(candidate);
                 float start = Now;
                 bool promptLogged = false;
                 while (em.Exists(candidate) && em.HasComponent<CGroupReadyToOrder>(candidate) && Now - start < 2f)
                 {
                     if (!em.HasComponent<CAssignedTable>(candidate) || em.GetComponentData<CAssignedTable>(candidate).Table != table ||
-                        ServerOpenGroups().Count >= 2) yield break;
+                        (tacoGate && ServerOpenGroups().Count >= 2)) yield break;
                     if (tacoGate && !ServerPromptTableMatches(candidate, table, target)) yield break;
                     Snapshot();
                     if (tacoGate)
@@ -527,11 +606,11 @@ namespace ChefBot
                         { R = false; yield break; }
                     }
                     else if (Appls.Any(StaleBuffetTray) || !ServerTacoStockCoversOpenOrders()) { R = false; yield break; }
-                    if (!HasInteractionPosition(target)) { R = false; yield break; }
-                    body.MoveWorld = TowardsDir(target);
+                    if (!HasInteractionPosition(target) || !ServiceContact(target)) { R = false; yield break; }
+                    body.MoveWorld = ContactDirection(target);
                     // Go's facing can drift while customers/players move. Never
                     // press Act against another table during this retry loop.
-                    if (tacoGate && AttemptTarget() != target) { body.Act = false; yield return 0; continue; }
+                    if (!FaceMatches(target)) { body.Act = false; yield return 0; continue; }
                     if (tacoGate && !promptLogged)
                     {
                         currentOpen = ServerOpenGroups();
@@ -542,10 +621,13 @@ namespace ChefBot
                             + " deferred=" + (deferred == Entity.Null ? "-" : deferred.Index.ToString()));
                         promptLogged = true;
                     }
+                    if (promptTrial != null && windowTrials.Contains(promptTrial)) promptTrial.Prompting = true;
+                    if (!promptCommitted) { committed?.Invoke(); promptCommitted = true; }
                     body.Act = true;
                     yield return 0;
                 }
                 R = em.Exists(candidate) && !em.HasComponent<CGroupReadyToOrder>(candidate);
+                if (R) ConfirmWindowAdmission(candidate);
                 if (R) RecordServiceWork("ordered", candidate, target);
                 if (tacoGate && R)
                 {
@@ -560,7 +642,22 @@ namespace ChefBot
                 }
                 serverPromptAfter = Now + 1f;
             }
-            finally { Release(key); Release("server:prompt"); }
+            finally
+            {
+                if (promptTrial != null)
+                {
+                    promptTrial.Prompting = false;
+                    if (!promptTrial.Admitted && windowTrials.Contains(promptTrial))
+                    {
+                        // Keep the selected action across an aborted approach; retries
+                        // must not become new random policy samples.
+                        promptTrial.RetryAfter = Now + 2f;
+                        windowTrial = promptTrial;
+                        serverPromptAfter = promptTrial.RetryAfter;
+                    }
+                }
+                Release(key); Release("server:prompt");
+            }
         }
     }
 }

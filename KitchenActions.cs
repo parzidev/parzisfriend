@@ -18,15 +18,31 @@ namespace ChefBot
         {
             R = false;
             if (!DirectIngredient(comp) || MyHeld() == Entity.Null) yield break;
-            var before = FrozenComponents(MyHeld());
+            var vessel = MyHeld();
+            var before = FrozenComponents(vessel);
             var expected = new List<int>(before) { comp.Item };
-            foreach (var x in Go(comp.Provider)) yield return x;
+            foreach (var x in CookGo(comp.Provider)) yield return x;
             if (!R) yield break;
             var p = EntityManager.GetComponentData<CItemProvider>(comp.Provider);
             if (!p.DirectInsertionOnly || p.ProvidedItem != comp.Item || !p.HasAvailableItems()) { R = false; yield break; }
             // TakeFromProvider permits direct insertion into the interactor's held item.
             // Grab's hand-change flag alone cannot prove that a merge was correct.
             foreach (var x in Grab(comp.Provider)) yield return x;
+            // Sinks can place the vessel on their holder before water is inserted.
+            // Filling is an Act interaction; a successful placement is not a filled recipe.
+            if (comp.Item == BroccoliPolicy.Water && MyHeld() == Entity.Null
+                && HeldBy(comp.Provider) == vessel)
+            {
+                bool added = Reserved.Add(comp.Provider);
+                try
+                {
+                    foreach (var x in Work(comp.Provider,
+                        () => FrozenRecipe.Same(FrozenComponents(HeldBy(comp.Provider)), expected), 4f)) yield return x;
+                    if (!FrozenRecipe.Same(FrozenComponents(HeldBy(comp.Provider)), expected)) { R = false; yield break; }
+                    foreach (var x in TakeFrom(comp.Provider, 0)) yield return x;
+                }
+                finally { if (added) Reserved.Remove(comp.Provider); }
+            }
             R = MyHeld() != Entity.Null && FrozenRecipe.Same(FrozenComponents(MyHeld()), expected);
         }
 
@@ -36,7 +52,7 @@ namespace ChefBot
             if (n.Item != -748726515 || n.Child == null || n.Child.Item != -1514413821) yield break;
             Snapshot();
             var sink = Appls.Where(a => a.IsSink && a.Held == Entity.Null && !Reserved.Contains(a.E) && Reachable(a))
-                .OrderBy(a => (a.Pos - MyPos).sqrMagnitude).FirstOrDefault();
+                .OrderBy(CookPickupCost).FirstOrDefault();
             if (sink == null) yield break;
             Reserved.Add(sink.E);
             try
@@ -86,7 +102,7 @@ namespace ChefBot
             var machine = Appls.Where(a => a.HasHolder && a.Def != null && !Reserved.Contains(a.E) && Reachable(a)
                 && (a.Def.Processes != null && a.Def.Processes.Any(p => p.Process != null && p.Process.ID == -1316622579 && p.IsAutomatic))
                 && (a.HeldId == n.Item || a.Held == Entity.Null || a.HeldId == 364023067))
-                .OrderBy(a => a.HeldId == n.Item ? 0 : 1).ThenBy(a => (a.Pos - MyPos).sqrMagnitude).FirstOrDefault();
+                .OrderBy(a => a.HeldId == n.Item ? 0 : 1).ThenBy(CookPickupCost).FirstOrDefault();
             if (machine == null) yield break;
             Reserved.Add(machine.E);
             try

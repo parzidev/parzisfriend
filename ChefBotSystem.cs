@@ -21,8 +21,9 @@ namespace ChefBot
         public const int BotUserId = 0x0B07C4E;            // first bot's user id; bot N uses BotUserId + N
         public static bool IsBotUser(int id) => id >= BotUserId && id < BotUserId + 64;
 
-        EntityQuery playerQ, applianceQ, customerQ, doorQ;
+        EntityQuery playerQ, applianceQ, customerQ, doorQ, layoutFeaturesQ;
         readonly List<Vector3> walkingCustomers = new List<Vector3>();
+        readonly HashSet<Vector2Int> occupiedSeats = new HashSet<Vector2Int>();
         IReadOnlyList<Vector3> CustomerPositions() => walkingCustomers;
         Body body = new Body();
         readonly Nav nav = new Nav();
@@ -40,8 +41,17 @@ namespace ChefBot
             playerQ = GetEntityQuery(typeof(CPlayer));
             customerQ = GetEntityQuery(typeof(CCustomer), typeof(CPosition));
             doorQ = GetEntityQuery(typeof(SQueueMarker), typeof(CPatience));
+            layoutFeaturesQ = GetEntityQuery(typeof(CLayoutFeature));
             applianceQ = GetEntityQuery(typeof(CAppliance), typeof(CPosition));
-            Debug.Log("[parzisfriend] system initialised. F8 = start/stop bots, F1 = map, F9 = dump kitchen, F10 = rookie waiter overlay.");
+            Debug.Log("[parzisfriend] system initialised. F8 = start/stop bots, F1 = map, F9 = dump kitchen, F10 = training (compact / details / hidden).");
+        }
+
+        void RebuildNavigation()
+        {
+            var features = layoutFeaturesQ.CalculateEntityCount() == 1
+                ? EntityManager.GetBuffer<CLayoutFeature>(layoutFeaturesQ.GetSingletonEntity())
+                : default;
+            nav.Rebuild(Tiles, IsBlockingOccupant, features);
         }
 
         static float Now => Time_.Now;
@@ -56,15 +66,19 @@ namespace ChefBot
 
         protected override void OnUpdate()
         {
-            try { Tick(); }
+            try { Tick(); CheckpointLearning(); }
             catch (Exception ex) { Debug.LogError("[parzisfriend] exception: " + ex); }
         }
 
         void ResetServiceTask(BotAgent a)
         {
+            CancelParallelHobs(a.Index);
+            platingJobs.Remove(a.Index);
+            prepTrials.Remove(a.Index);
             cleanerWasteTrips.Remove(a.Index);
             serverWashTrips.Remove(a.Index);
             dutyTurns.Remove(a.Index);
+            cookTurns.Remove(a.Index);
             trainingDelays.Remove(a.Index);
             cleanerDishSpots.Remove(a.Index);
             if (a.Brain == null && a.Reserved.Count == 0) return;
@@ -86,7 +100,9 @@ namespace ChefBot
             }
 
             UpdateHud();
+            try { LiveTick(); } catch (Exception ex) { LiveStop("controller " + ex); }
             SampleServiceHistory();
+            if (historyDay) ObserveMealTiming();
             DrainUiQueue();
             FlushConfig();
             try { PlayerRules(); } catch (Exception e) { if (Now - lastClientWarn > 30f) { lastClientWarn = Now; Log("player rules: " + e.Message); } }
@@ -96,7 +112,9 @@ namespace ChefBot
                 if (kb.f8Key.wasPressedThisFrame) SetEnabled(!enabled);
                 HandleControlKeys(kb);
                 if (kb.f9Key.wasPressedThisFrame) Dump.KitchenDump(EntityManager, ServiceHistoryDump());
-                if (kb.f10Key.wasPressedThisFrame) showTraining = !showTraining;
+                if (kb.f10Key.wasPressedThisFrame)
+                    trainingView = trainingView == TrainingView.Compact ? TrainingView.Details
+                        : trainingView == TrainingView.Details ? TrainingView.Hidden : TrainingView.Compact;
             }
 
             if (!enabled)
@@ -108,6 +126,8 @@ namespace ChefBot
                         try { SendRequest(GameStateRequest.Disconnect); } finally { Exit(a); }
                         ResetServiceTask(a); a.Body.Reset(); a.Status = "stopped";
                     }
+                mealSignal = default;
+                signalGroup = Entity.Null;
                 wasEnabled = false;
                 return;
             }
@@ -120,11 +140,12 @@ namespace ChefBot
                     {
                         try { return TileManager.CanReach(x, y); } catch { return true; }
                     };
-                if (Now - navBuiltAt > 1.0f) { nav.Rebuild(Tiles, p => IsBlockingOccupant(p)); navBuiltAt = Now; }
+                if (Now - navBuiltAt > 1.0f) { RebuildNavigation(); navBuiltAt = Now; }
             }
 
             // Share one live traffic snapshot across every agent for this tick.
             walkingCustomers.Clear();
+            occupiedSeats.Clear();
             waitingAtDoor = 0;
             doorMarker = doorQ.CalculateEntityCount() == 1 ? doorQ.GetSingletonEntity() : Entity.Null;
             using (var customers = customerQ.ToEntityArray(Allocator.TempJob))
@@ -136,7 +157,10 @@ namespace ChefBot
                         if (state == CCustomerState.State.Queue && !EntityManager.HasComponent<CCustomerLeaving>(customer))
                             waitingAtDoor++;
                         if (state == CCustomerState.State.AtTable && !EntityManager.HasComponent<CGoingToBuffet>(customer)
-                            && !EntityManager.HasComponent<CCustomerLeaving>(customer)) continue;
+                            && !EntityManager.HasComponent<CCustomerLeaving>(customer))
+                        {
+                            occupiedSeats.Add(Nav.Cell(PosOf(customer)));
+                        }
                     }
                     walkingCustomers.Add(PosOf(customer));
                 }
@@ -180,7 +204,9 @@ namespace ChefBot
             {
                 // join the game: hold a button + instant join request
                 var s = InputState.Neutral;
-                s.GrabAction = ButtonState.Held;
+                // Join requires Grab until the player exists. Repeating Grab
+                // during setup can pick up the blueprint directly in front of spawn.
+                if (!liveAuto || bot == Entity.Null) s.GrabAction = ButtonState.Held;
                 s.Request = GameStateRequest.InstantJoin;
                 Send(s);
                 ResetServiceTask(a);
@@ -205,6 +231,33 @@ namespace ChefBot
             {
                 // Night = prep phase. Ready up once (interact 3 toggles consent, so only press once per night) then idle.
                 a.Body.Reset();
+                if (liveAuto && livePhase != "prep")
+                {
+                    Send(InputState.Neutral);
+                    return;
+                }
+                if (liveAuto && LiveLearningActive && LiveIngredientPrep())
+                {
+                    a.Status = "ingredient setup";
+                    Send(a.Body.ToInputState());
+                    return;
+                }
+                if (liveAuto && failedSetupIndex != liveIndex && livePhase == "prep" && LiveLearningActive && LiveEquipmentPrep())
+                {
+                    a.Status = "training setup";
+                    Send(a.Body.ToInputState());
+                    return;
+                }
+                if (liveAuto && EntityManager.HasComponent<CHasApplianceGhost>(bot))
+                {
+                    // A join may coincide with a carried blueprint in a restored world.
+                    // Release it before consent, never start while an appliance is held.
+                    a.ReadyPressed = false;
+                    a.ReadyHold = (a.ReadyHold+1)%20;
+                    a.Body.Grab = a.ReadyHold == 8;
+                    Send(a.Body.ToInputState());
+                    return;
+                }
                 if (!a.ReadyPressed) { a.ReadyHold++; a.Body.Ready = true; if (a.ReadyHold >= 3) { a.ReadyPressed = true; Log(a.Name + " pressed ready-up"); } }
                 ResetServiceTask(a);
                 a.Status = "ready for the day";
@@ -216,9 +269,11 @@ namespace ChefBot
             {
                 serverWashTrips.Remove(a.Index);
                 dutyTurns.Remove(a.Index);
+                cookTurns.Remove(a.Index);
                 a.Brain = BrainFor(a.Role).GetEnumerator();
             }
             a.Body.Reset();
+            if (historyDay && a.Role == BotRole.Server) ObserveDutyWait();
             if (!a.Brain.MoveNext()) a.Brain = null;
             // Grab, interact and turn-to-face also set movement, outside the path follower.
             if (a.Body.MoveWorld.sqrMagnitude > 0 && nav.TileCount > 0)

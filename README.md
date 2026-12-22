@@ -4,6 +4,10 @@
 
 [Steam Atölyesi](https://steamcommunity.com/sharedfiles/filedetails/?id=3857596999) · [Son sürüm](https://github.com/parzidev/parzisfriend/releases/latest) · [Issues](https://github.com/parzidev/parzisfriend/issues)
 
+## Deneysel model
+
+[Biftekçi · 13. gün modelini indir ve kur](models/steak-day13/README.md) · [14 gerçek oyun denemesi](models/steak-day13/trials.tsv)
+
 ## Yardıma ihtiyacım var
 
 En çok taco ve kahveyi denedim. Diğer tarifleri deneyebilir, iki garsonun takıldığı düzenleri bildirebilir veya çevirileri gözden geçirebilirsin. [Sorun bildirirken](https://github.com/parzidev/parzisfriend/issues/new) tarif, bot görevleri, varsa harita kodu ve ne beklediğini yazman yeterli. Kod ve çeviri düzeltmeleri için pull request açabilirsin.

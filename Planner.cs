@@ -147,8 +147,11 @@ namespace ChefBot
 
         bool LooseOk(Appl a)
         {
+            if (a.HeldId == MushroomPolicy.RawBroth && !MushroomPolicy.Complete(a.HeldId, FrozenComponents(a.Held))) return false;
+            if (a.HeldId == BroccoliPolicy.RawPot && !BroccoliPolicy.Complete(a.HeldId, FrozenComponents(a.Held))) return false;
             if (orderWanted != null && Data.TryGet<ItemGroup>(a.HeldId, out var stockedGroup)
                 && a.HeldId != -1293050650
+                && a.HeldId != BroccoliPolicy.CookedPot && a.HeldId != MushroomPolicy.CookedPot
                 && ((stockedGroup.DerivedSets != null && stockedGroup.DerivedSets.Count > 0) || splitOf.ContainsKey(a.HeldId)
                     || madeBy.ContainsKey(a.HeldId))) return false;
             if (a.HeldId == TacoPrep.Tray && !TacoPrep.IsComplete(a.HeldId, TacoComponents(a.Held))) return false;
@@ -199,7 +202,7 @@ namespace ChefBot
             return l;
         }
 
-        bool Reachable(Appl a) => nav.StandingCells(a.Pos).Count > 0;
+        bool Reachable(Appl a) => !OnFire(a.E) && nav.StandingCells(a.Pos).Count > 0;
 
         public static Node Clone(Node n)
         {
@@ -225,7 +228,7 @@ namespace ChefBot
                     foreach (var set in g.DerivedSets ?? new List<ItemGroup.ItemSet>())
                         foreach (var m in set.Items) { if (Plan(m.ID, new HashSet<int>(), 0) == null && (set.IsMandatory || set.Min > 0)) Explain(m.ID, depth + 1, seen); }
                 if (madeBy.TryGetValue(x, out var ds))
-                    foreach (var d in ds) { ExLog($"{pad}  made by {Dump.Name(d.Src.ID)} via {Dump.Name(d.Process)} bad={d.Bad} wrap={d.Wrap} ws={(FindWorkstation(d.Src.ID, out _, out _) != null)}"); }
+                    foreach (var d in ds) { ExLog($"{pad}  made by {Dump.Name(d.Src.ID)} via {Dump.Name(d.Process)} bad={d.Bad} wrap={d.Wrap} ws={(FindWorkstation(d.Src.ID, d.Process, out _) != null)}"); }
                 if (splitOf.TryGetValue(x, out var ps)) foreach (var pr in ps) ExLog($"{pad}  split of {Dump.Name(pr.ID)}");
             }
         }
@@ -308,6 +311,7 @@ namespace ChefBot
             banToppings.Clear();
             solved = false;
             if (TryFrozenOrder(o, out var frozen)) return frozen;
+            if (TryPartialSteakOrder(o, out var partial)) return partial;
             orderWanted = new HashSet<int>(o.Comps ?? new List<int>());
             if (o.ExtraId != 0) orderWanted.Add(o.ExtraId);
             try
@@ -319,10 +323,22 @@ namespace ChefBot
                     if (!inside.Any(i => OrderMember(i, w))) return null;
                 if (o.Sides != null && o.Sides.Count > 0)
                 {
-                    if (root.Kind != NK.Compose) return null;
+                    if (root.Kind != NK.Compose)
+                        root = new Node { Kind = NK.Compose, Item = o.ItemId,
+                            Parts = new List<Node> { root }, Cost = root.Cost };
                     foreach (int sid in o.Sides)
                     {
-                        var side = Plan(sid, new HashSet<int>(), 0);
+                        // Side recipes have their own ingredient choices. Do not carry the
+                        // main's requested doneness/toppings or cached leaves into them.
+                        var mainWanted = orderWanted;
+                        Node side;
+                        try
+                        {
+                            orderWanted = null;
+                            solved = false;
+                            side = Plan(sid, new HashSet<int>(), 0);
+                        }
+                        finally { orderWanted = mainWanted; solved = false; }
                         if (side == null) return null;
                         root.Parts.Add(Clone(side));
                         root.Cost += side.Cost;
@@ -393,27 +409,36 @@ namespace ChefBot
             return set;
         }
 
-        /// <summary>Find an appliance (with a holder) that can process item 'src'. Returns whether processing is automatic.</summary>
-        Appl FindWorkstation(int src, out bool auto, out int process, bool requireFree = false, Vector3? near = null)
+        /// <summary>Filter by the recipe step before ranking appliances. Meat can be chopped or cooked.</summary>
+        Appl FindWorkstation(int src, int requiredProcess, out bool auto, bool requireFree = false, Vector3? near = null, bool explore = false, bool requireAutomatic = false)
         {
-            auto = false; process = 0;
-            Appl best = null; float bscore = -1e9f;
+            auto = false;
+            var choices = new List<Appl>();
+            var scores = new List<float>();
+            var automatic = new List<bool>();
             foreach (var a in Appls)
             {
-                if (!a.HasHolder || (a.IsProvider && a.Id != -1609758240) || a.IsTable || a.IsBin || a.Def == null) continue;
-                if (!GameData.Main.ProcessesView.GetRelevantProcess(src, a.Id, out var pair) || pair.IsBad) continue;
-                if (requireFree && (a.Held != Entity.Null || Reserved.Contains(a.E) || IsReturnCounter(a) || ServerBuffet(a))) continue;
+                if (a.IsConveyor || !a.HasHolder || (a.IsProvider && a.Id != -1609758240) || a.IsTable || a.IsBin || a.Def == null) continue;
+                if (!GameData.Main.ProcessesView.GetRelevantProcess(src, a.Id, out var pair) || pair.IsBad
+                    || pair.Process != requiredProcess || (requireAutomatic && !pair.IsAutomatic)) continue;
+                if (requireFree && (a.Held != Entity.Null || Reserved.Contains(a.E) || IsReturnCounter(a) || ServerBuffet(a) || ClaimedByOther(MealStockClaim(a.E)))) continue;
                 if (!Reachable(a)) continue;
                 float score = 0;
-                // prefer the oven for group items that must be baked, prefer free ones
-                if (a.Name.Contains("Oven")) score += 2;
                 if (a.Held == Entity.Null) score += 1;
-                if (a.Name.Contains("Mixer") || a.Name.Contains("Weak")) score -= 1;
                 var np = near ?? MyPos;
-                score -= 0.15f * (Mathf.Abs(a.Pos.x - np.x) + Mathf.Abs(a.Pos.z - np.z));
-                if (score > bscore) { bscore = score; best = a; auto = pair.IsAutomatic; process = pair.Process; }
+                if (!abstractMode && requireFree && cur != null && cur.Role == BotRole.Cook)
+                {
+                    int steps = CookWalkSteps(a);
+                    if (steps < 0) continue;
+                    score -= .15f * RouteCost(a, steps, 0);
+                }
+                else score -= 0.15f * (Mathf.Abs(a.Pos.x - np.x) + Mathf.Abs(a.Pos.z - np.z));
+                choices.Add(a); scores.Add(score); automatic.Add(pair.IsAutomatic);
             }
-            return best;
+            int selected = machines.Choose(src, requiredProcess, choices.Select(a => a.Id).ToArray(), scores.ToArray(), explore);
+            if (selected < 0) return null;
+            auto = automatic[selected];
+            return choices[selected];
         }
 
         /// <summary>Analyse every dish once, ahead of time, and write the recipes to cookbook.txt.</summary>
@@ -494,9 +519,10 @@ namespace ChefBot
                             for (int k = 0; k < il.Count; k++) if (il[k] != 0 && il[k] != d.ItemID) comps.Add(il[k]);
                         }
                         var sides = new List<int>();
-                        if (cfg.ServeSides)
-                            foreach (int si in sideIdx)
-                                if (!usedSides.Contains(si) && (buf[si].SeatPosition - d.SeatPosition).magnitude < 0.6f) { sides.Add(buf[si].ItemID); usedSides.Add(si); }
+                        // Required sides are part of the customer's meal identity even
+                        // when automatic side preparation is disabled.
+                        foreach (int si in sideIdx)
+                            if (!usedSides.Contains(si) && (buf[si].SeatPosition - d.SeatPosition).magnitude < 0.6f) { sides.Add(buf[si].ItemID); usedSides.Add(si); }
                         res.Add(new Order { ItemId = d.ItemID, TablePos = d.TablePosition, Group = e, ExtraId = d.ExtraID, Comps = comps, Sides = sides });
                     }
                     if (cfg.ServeSides)

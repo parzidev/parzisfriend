@@ -15,6 +15,119 @@ namespace ChefBot
         float mopDisabledUntil;
         readonly Dictionary<Entity, float> messBadUntil = new Dictionary<Entity, float>();
 
+        readonly HashSet<int> dishwasherFloorTrips = new HashSet<int>();
+        readonly Dictionary<int, int> dishwasherCycleWaits = new Dictionary<int, int>();
+        bool DishwasherFloorNavigation => cur != null && dishwasherFloorTrips.Contains(cur.Index);
+        bool IsLearningDishwasher => cur != null && cur.Role == BotRole.Dishwasher && !IsFloorCleaner;
+        float cycleFloorReasonAt;
+        string cycleFloorSkipLast = "none";
+        bool ManualWasherRunning() => Appls.Any(a => a.Id == -823922901 && EntityManager.Exists(a.E)
+            && !EntityManager.HasComponent<CIsInactive>(a.E) && LiveProviderCount(a.E) > 0
+            && dirtyIds.Contains(LiveProviderItem(a.E)));
+        bool CycleDishWorkPending()
+        {
+            // Evaluate the dishwasher's normal work area, not the temporary dining-only floor route.
+            bool floorRoute = cur != null && dishwasherFloorTrips.Remove(cur.Index);
+            try
+            {
+                if (MyHeld() != Entity.Null || DishWorkReady()) return true;
+                var clean = CleanIds();
+                return Appls.Any(a => DishAvailable(a)
+                    && ((BulkWasher(a) && LiveProviderCount(a.E) > 0 && clean.Contains(LiveProviderItem(a.E)))
+                        || (!a.IsSink && !a.IsBin && !BulkWasher(a)
+                            && (a.HeldId == 0 || dirtyIds.Contains(a.HeldId))
+                            && LiveDishSource(a.E) && DishDestination(a))));
+            }
+            finally { if (floorRoute) dishwasherFloorTrips.Add(cur.Index); }
+        }
+        string CycleFloorStopReason() => !ManualWasherRunning() ? "machine-finished"
+            : CycleDishWorkPending() ? "dish-work" : null;
+        void CycleFloorReason(string reason)
+        {
+            if (cycleFloorSkipLast == reason && Now < cycleFloorReasonAt) return;
+            cycleFloorSkipLast = reason;
+            cycleFloorReasonAt = Now + 10f;
+            Log("DISH cycle-floor skip reason=" + reason);
+        }
+        IEnumerable<int> DishwasherCycleFloor()
+        {
+            R = false;
+            if (!IsLearningDishwasher || MyHeld() != Entity.Null || CurrentTool() != Entity.Null) yield break;
+            Snapshot();
+            if (!ManualWasherRunning()) { CycleFloorReason("machine-not-running"); yield break; }
+            if (CycleDishWorkPending()) { CycleFloorReason("dish-work-pending"); yield break; }
+            var mess = FindMess(true);
+            int waits = dishwasherCycleWaits.TryGetValue(cur.Index, out var count) ? count : 0;
+            var legal = DishPolicy.CycleActions(true, false, mess != Entity.Null, waits);
+            if (legal.Length == 0) { CycleFloorReason("no-reachable-mess"); yield break; }
+            string state = "cycle-floor:" + (FindMopStand() != null ? "mop" : "hand")
+                + ":" + (waitingAtDoor > 0 ? "door" : "clear");
+            string action = dishPolicy.Choose(state, legal, dutyRandom.NextDouble(), dutyRandom.NextDouble());
+            Log("DISH cycle-floor action=" + action + " reason=machine-running mess=" + mess.Index);
+            int agent = cur.Index;
+            float started = Now, nextCheck = Now, deadline = Now + (action == "wait" ? .6f : 10f);
+            bool interrupted = false, cleaned = false;
+            string interruptReason = null;
+            string key = "mess:" + mess.Index;
+            dishwasherFloorTrips.Add(agent);
+            try
+            {
+                if (action == "floor")
+                {
+                    if (ClaimedByOther(key)) { R = false; yield break; }
+                    Claim(key);
+                    try
+                    {
+                        foreach (var step in DoMop(mess))
+                        {
+                            if (Now >= nextCheck)
+                            {
+                                Snapshot(); nextCheck = Now + .3f;
+                                interruptReason = CycleFloorStopReason();
+                                interrupted = interruptReason != null;
+                            }
+                            if (interrupted || Now >= deadline) break;
+                            yield return step;
+                        }
+                        cleaned = !EntityManager.Exists(mess);
+                    }
+                    finally
+                    {
+                        Release(key);
+                        body.Act = false; body.Grab = false; body.MoveWorld = Vector2.zero;
+                    }
+                }
+                else
+                {
+                    Status = "Waiting for dishwasher";
+                    body.Act = false; body.MoveWorld = Vector2.zero;
+                    while (Now < deadline)
+                    {
+                        if (Now >= nextCheck)
+                        {
+                            Snapshot(); nextCheck = Now + .3f;
+                            interruptReason = CycleFloorStopReason();
+                            interrupted = interruptReason != null;
+                        }
+                        if (interrupted) break;
+                        yield return 0;
+                    }
+                }
+                // Finish returning equipment before normal plate work can resume.
+                if (HoldsMop()) foreach (var step in ReleaseMop()) yield return step;
+                ObserveCycleFloor(state, action, cleaned, interrupted, EntityManager.Exists(mess), !HoldsMop(), Now - started, interruptReason);
+                if (action == "wait" && !interrupted) dishwasherCycleWaits[agent] = waits + 1;
+                else dishwasherCycleWaits.Remove(agent);
+                if (cleaned) RecordServiceWork("cleared", mess, Entity.Null);
+                R = true;
+            }
+            finally
+            {
+                dishwasherFloorTrips.Remove(agent);
+                body.Act = false; body.Grab = false; body.MoveWorld = Vector2.zero;
+            }
+        }
+
         HashSet<int> MopIds()
         {
             if (mopIds != null) return mopIds;
@@ -54,7 +167,7 @@ namespace ChefBot
         }
 
         /// <summary>The nearest mess on the floor that is not marked as a problem.</summary>
-        Entity FindMess()
+        Entity FindMess(bool unclaimed = false)
         {
             var em = EntityManager;
             Entity best = Entity.Null; float bd = 1e9f;
@@ -64,6 +177,7 @@ namespace ChefBot
             using (var ents = q.ToEntityArray(Allocator.TempJob))
                 foreach (var e in ents)
                 {
+                    if (unclaimed && ClaimedByOther("mess:" + e.Index)) continue;
                     if (messBadUntil.TryGetValue(e, out float until) && Now < until) continue;
                     var pos = em.GetComponentData<CPosition>(e).Position;
                     if (!nav.IsDining(pos) || !nav.Walkable(Nav.Cell(pos))) continue;
@@ -243,8 +357,8 @@ namespace ChefBot
                 Snapshot();
                 Entity spot = Entity.Null;
                 foreach (var a in Appls)
-                    if (a.IsProvider && MopIds().Contains(a.Prov.ProvidedItem != 0 ? a.Prov.ProvidedItem : a.Prov.DefaultProvidedItem) && (IsFloorCleaner ? MopReachable(a) : Reachable(a))) { spot = a.E; break; }
-                if (spot == Entity.Null) spot = IsFloorCleaner ? CleanerStash() : FreeStash(MyPos);
+                    if (a.IsProvider && MopIds().Contains(a.Prov.ProvidedItem != 0 ? a.Prov.ProvidedItem : a.Prov.DefaultProvidedItem) && ((IsFloorCleaner || IsLearningDishwasher) ? MopReachable(a) : Reachable(a))) { spot = a.E; break; }
+                if (spot == Entity.Null) spot = (IsFloorCleaner || IsLearningDishwasher) ? CleanerStash() : FreeStash(MyPos);
                 if (spot == Entity.Null) break;
                 foreach (var _ in Go(spot)) yield return 0;
                 if (!R) continue;

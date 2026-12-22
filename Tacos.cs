@@ -718,37 +718,21 @@ namespace ChefBot
             }
         }
 
-        IEnumerable<int> PrepareTacoIngredient(int raw, int result)
+        IEnumerable<int> PrepareTacoIngredient(int raw, Node recipe, int depth)
         {
-            // Never take input from a running machine or its feeder belt.
-            var source = Appls.FirstOrDefault(a => a.IsProvider && a.Prov.ProvidedItem == raw && a.Prov.HasAvailableItems() && Reachable(a));
-            Appl station = null;
-            bool automatic = false;
-            foreach (var a in Appls.Where(a => a.HasHolder && !IsReturnCounter(a) && !ServerBuffet(a) && !a.IsProvider && !a.IsTable && !a.IsBin && !a.IsConveyor && a.Def != null
-                && a.Held == Entity.Null && !Reserved.Contains(a.E) && Reachable(a)).OrderBy(a => (a.Pos - MyPos).sqrMagnitude))
+            // Fetch from the dispenser only. Running machines and belts own their input.
+            var source = Appls.FirstOrDefault(a => a.IsProvider && a.Prov.ProvidedItem == raw
+                && a.Prov.HasAvailableItems() && Reachable(a));
+            if (source == null || recipe.Child == null || recipe.Child.Item != raw)
             {
-                if (!GameData.Main.ProcessesView.GetRelevantProcess(raw, a.Id, out var process) || process.IsBad || a.NeedsActivation) continue;
-                station = a;
-                automatic = process.IsAutomatic;
-                break;
+                Log("TACO failed: no matching source for " + Dump.Name(recipe.Item));
+                R = false;
+                yield break;
             }
-            if (source == null || station == null) { Log("TACO failed: manual source/workstation for " + Dump.Name(result)); R = false; yield break; }
-            Log("TACO manual " + Dump.Name(result) + ": " + source.Name + " -> " + station.Name);
-            Reserved.Add(station.E);
-            try
-            {
-                foreach (var step in TakeFrom(source.E, raw)) yield return step;
-                if (!R) yield break;
-                foreach (var step in PutOn(station.E)) yield return step;
-                if (!R) yield break;
-                if (automatic)
-                    foreach (var step in WaitFor(() => HeldIdOf(station.E) == result, 60f)) yield return step;
-                else
-                    foreach (var step in Work(station.E, () => HeldIdOf(station.E) != raw, 60f)) yield return step;
-                if (!R || HeldIdOf(station.E) != result) { Log("TACO failed: manual process " + Dump.Name(result)); R = false; yield break; }
-                foreach (var step in TakeFrom(station.E, result)) yield return step;
-            }
-            finally { Reserved.Remove(station.E); }
+            // Reuse the normal process path, including machine selection and outcome tracking.
+            var step = new Node { Kind = NK.Process, Process = recipe.Process, Item = recipe.Item,
+                Child = new Node { Kind = NK.Fetch, Item = raw, Provider = source.E } };
+            foreach (var tick in ExecHand(step, depth)) yield return tick;
         }
 
         // A rack snapshot may briefly advertise only its default item after a return/pickup.
@@ -906,7 +890,7 @@ namespace ChefBot
                                 attempt--;
                                 continue;
                             }
-                            foreach (var step in PrepareTacoIngredient(raw, part.Item)) yield return step;
+                            foreach (var step in PrepareTacoIngredient(raw, next, depth + 1)) yield return step;
                             break;
                         }
                         Log("TACO source " + Dump.Name(part.Item) + ": " + (ready != null ? ready.Name : next.Kind.ToString()));

@@ -31,8 +31,8 @@ namespace ChefBot
 
         readonly Dictionary<int, float> cost = new Dictionary<int, float>(), costNL = new Dictionary<int, float>();
         readonly Dictionary<int, Opt> choice = new Dictionary<int, Opt>(), choiceNL = new Dictionary<int, Opt>();
-        readonly Dictionary<int, bool> wsCache = new Dictionary<int, bool>();
-        readonly Dictionary<int, bool> absWs = new Dictionary<int, bool>();
+        readonly Dictionary<(int src, int process), bool> wsCache = new Dictionary<(int, int), bool>();
+        readonly Dictionary<(int src, int process), bool> absWs = new Dictionary<(int, int), bool>();
         bool solved;
         bool abstractMode;   // cookbook mode: pretend every needed appliance/provider exists
         int solvedBanKey = -1;
@@ -47,23 +47,60 @@ namespace ChefBot
             return k;
         }
 
-        bool HasWorkstation(int src)
+        bool HasWorkstation(int src, int requiredProcess)
         {
-            if (src == 707327422 && (abstractMode || Appls.Any(a => IsStash(a) && Reachable(a)))) return true;
+            var key = (src, requiredProcess);
+            if (src == 707327422 && requiredProcess == 1393363605 && (abstractMode || Appls.Any(a => IsStash(a) && Reachable(a)))) return true;
             if (abstractMode)
             {
-                if (absWs.TryGetValue(src, out bool v)) return v;
+                if (absWs.TryGetValue(key, out bool v)) return v;
                 v = false;
                 foreach (var ap in Data.Get<Appliance>())
-                    if (GameData.Main.ProcessesView.GetRelevantProcess(src, ap.ID, out var pair) && !pair.IsBad && ap.Properties != null && ap.Properties.Any(pp => pp is CItemHolder)) { v = true; break; }
-                absWs[src] = v;
+                    if (GameData.Main.ProcessesView.GetRelevantProcess(src, ap.ID, out var pair) && !pair.IsBad
+                        && pair.Process == requiredProcess && ap.Properties != null && ap.Properties.Any(pp => pp is CItemHolder)) { v = true; break; }
+                absWs[key] = v;
                 return v;
             }
-            if (wsCache.TryGetValue(src, out bool r)) return r;
-            r = FindWorkstation(src, out _, out _) != null;
-            wsCache[src] = r;
+            if (wsCache.TryGetValue(key, out bool r)) return r;
+            r = FindWorkstation(src, requiredProcess, out _) != null;
+            wsCache[key] = r;
             return r;
         }
+
+        readonly PlateSourceOutcomes<Entity> plateSourceOutcomes = new PlateSourceOutcomes<Entity>();
+
+        // Snapshots can outlive a wash/return or another chef's grab. Plate leaves
+        // must be validated against the entity immediately before planning/taking.
+        bool LivePlateSource(Appl a, bool chosen = false)
+        {
+            if (a == null || !EntityManager.Exists(a.E) || OnFire(a.E)
+                || (!chosen && Reserved.Contains(a.E)) || CookStockClaimed(a)
+                || !Reachable(a)) return false;
+            int count;
+            if (a.IsProvider)
+            {
+                if (!EntityManager.HasComponent<CItemProvider>(a.E)) return false;
+                var p = EntityManager.GetComponentData<CItemProvider>(a.E);
+                if (p.ProvidedItem != 793377380 || !p.ProvidedComponents.IsNonGroup
+                    || p.DirectInsertionOnly || p.Available <= 0) return false;
+                count = p.Available;
+            }
+            else
+            {
+                var held = HeldBy(a.E);
+                if (!a.HasHolder || a.IsTable || a.IsBin || a.IsSink || !LooseOk(a)
+                    || ItemId(held) != 793377380
+                    || EntityManager.HasComponent<CItemUndergoingProcess>(held)) return false;
+                count = 1;
+            }
+            return plateSourceOutcomes.Available(a.E, count, Now);
+        }
+
+        Appl AlternativePlateSource(Entity chosen, HashSet<Entity> attempted) => Appls
+            .Where(a => !attempted.Contains(a.E) && LivePlateSource(a, a.E == chosen))
+            .Select(a => new { Target = a, Cost = CookPickupCost(a) })
+            .Where(a => !float.IsPositiveInfinity(a.Cost)).OrderBy(a => a.Cost)
+            .Select(a => a.Target).FirstOrDefault();
 
         void Solve()
         {
@@ -81,11 +118,22 @@ namespace ChefBot
             }
             else
             {
-                foreach (var a in Appls)
+                // Rank leaves once per solve, outside recipe relaxation. Existing filters
+                // below still decide availability and recipe compatibility.
+                bool cookRoutes = cur != null && cur.Role == BotRole.Cook;
+                var leaves = cookRoutes
+                    ? Appls.Where(a => (a.IsProvider && a.Prov.ProvidedItem != 0 && a.Prov.ProvidedComponents.IsNonGroup && a.Prov.HasAvailableItems() && (a.Prov.ProvidedItem != 793377380 || LivePlateSource(a)))
+                        || (a.HeldId != 0 && !a.IsTable && !a.IsBin && (!a.IsProvider || a.Id == -1609758240) && !a.IsSink && LooseOk(a)))
+                        .Where(a => !Reserved.Contains(a.E) && Reachable(a))
+                        .Select(a => new { Target = a, Walking = CookPickupCost(a) })
+                        .Where(a => !float.IsPositiveInfinity(a.Walking)).OrderBy(a => a.Walking).Select(a => a.Target)
+                    : Appls.AsEnumerable();
+                foreach (var leaf in leaves)
                 {
-                    if (a.IsProvider && a.Prov.ProvidedItem != 0 && a.Prov.ProvidedComponents.IsNonGroup && a.Prov.HasAvailableItems() && !fetch.ContainsKey(a.Prov.ProvidedItem) && Reachable(a))
+                    var a = leaf;
+                    if (!CookStockClaimed(a) && a.IsProvider && a.Prov.ProvidedItem != 0 && a.Prov.ProvidedComponents.IsNonGroup && a.Prov.HasAvailableItems() && (a.Prov.ProvidedItem != 793377380 || LivePlateSource(a)) && !fetch.ContainsKey(a.Prov.ProvidedItem) && Reachable(a))
                         fetch[a.Prov.ProvidedItem] = new Opt { Kind = NK.Fetch, Cost = 2, Ent = a.E };
-                    if (a.HeldId != 0 && !a.IsTable && !a.IsBin && (!a.IsProvider || a.Id == -1609758240) && !a.IsSink && !Reserved.Contains(a.E) && !pickup.ContainsKey(a.HeldId) && LooseOk(a) && Reachable(a))
+                    if (!CookStockClaimed(a) && a.HeldId != 0 && !a.IsTable && !a.IsBin && (!a.IsProvider || a.Id == -1609758240) && !a.IsSink && !Reserved.Contains(a.E) && !pickup.ContainsKey(a.HeldId) && (a.HeldId != 793377380 || LivePlateSource(a)) && LooseOk(a) && Reachable(a))
                         pickup[a.HeldId] = new Opt { Kind = NK.Pickup, Cost = 1, Ent = a.E };
                 }
             }
@@ -109,7 +157,7 @@ namespace ChefBot
                 {
                     int id = item.ID;
                     if (fetch.TryGetValue(id, out var fo)) Try(id, fo);
-                    if (pickup.TryGetValue(id, out var po)) Try(id, po);
+                    if (id != BroccoliPolicy.RawPot && id != MushroomPolicy.RawBroth && pickup.TryGetValue(id, out var po)) Try(id, po);
 
                     if (id == -748726515 && C(-1514413821) < INF
                         && (abstractMode || Appls.Any(a => a.IsSink && Reachable(a))))
@@ -120,7 +168,7 @@ namespace ChefBot
                         {
                             if (d.Bad || d.Wrap) continue;
                             float cc = C(d.Src.ID);
-                            if (cc >= INF || !HasWorkstation(d.Src.ID)) continue;
+                            if (cc >= INF || !HasWorkstation(d.Src.ID, d.Process)) continue;
                             Try(id, new Opt { Kind = NK.Process, Cost = cc + 3, D = d });
                         }
 

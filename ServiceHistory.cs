@@ -52,7 +52,7 @@ namespace ChefBot
             recent[key] = now;
             foreach (var old in recent.Where(p => now - p.Value > 2f).Select(p => p.Key).ToList()) recent.Remove(old);
             var row = Get(id, name);
-            string counter = kind == "collected" ? "cleared" : kind;
+            string counter = kind;
             row.Counts[counter] = (row.Counts.TryGetValue(counter, out var count) ? count : 0) + amount;
             Decision(now, id, name, kind + " +" + amount);
             return true;
@@ -65,7 +65,7 @@ namespace ChefBot
             {
                 var r = entry.Value;
                 int Count(string key) => r.Counts.TryGetValue(key, out var n) ? n : 0;
-                sb.AppendLine($"BOT bot={entry.Key} ad={r.Name} uretim={Count("made")} servis={Count("served")} tepsi_iade={Count("returned")} yikama={Count("washed")} temizleme={Count("cleared")} birlestirme={Count("merged")} bekleme_sn={r.Wait:F1} engel_sn={r.Blocked:F1}");
+                sb.AppendLine($"BOT bot={entry.Key} ad={r.Name} uretim={Count("made")} servis={Count("served")} tepsi_iade={Count("returned")} yikama={Count("washed")} temizleme={Count("cleared")} toplanan_tabak={Count("collected")} dizilen_tabak={Count("restocked")} birlestirme={Count("merged")} bekleme_sn={r.Wait:F1} engel_sn={r.Blocked:F1}");
             }
             sb.AppendLine("=== BOT DECISIONS LAST 30S");
             foreach (var e in history) sb.AppendLine($"DECISION ago={now - e.Item1:F1}s {e.Item2}");
@@ -76,7 +76,7 @@ namespace ChefBot
     public partial class ChefBotSystem
     {
         ServiceHistory serviceHistory = new ServiceHistory();
-        bool historyDay, historyNight;
+        bool historyDay;
         int historySequence;
         float historyAt;
         void CaptureServiceDecision(string text)
@@ -91,6 +91,9 @@ namespace ChefBot
         }
         void SampleServiceHistory()
         {
+            SampleRoutePause();
+            SamplePlating();
+            SamplePrepSequence();
             bool layout = HasSingleton<SLayout>();
             bool night = HasSingleton<SIsNightTime>();
             if (historyDay && (!layout || night))
@@ -99,20 +102,24 @@ namespace ChefBot
                 try
                 {
                     Directory.CreateDirectory(Dump.Dir);
-                    var text = serviceHistory.Render(Now);
+                    var text = ServiceHistoryDump();
                     File.WriteAllText(Path.Combine(Dump.Dir, "day-summary.txt"), text);
                     File.WriteAllText(Path.Combine(Dump.Dir, "day-summary-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + historySequence + ".txt"), text);
                 }
                 catch (Exception e) { UnityEngine.Debug.LogWarning("[parzisfriend] day summary " + e.Message); }
                 historyDay = false;
             }
-            if (layout && !night && !historyDay && (historyNight || enabled))
+            if (layout && !night && !historyDay && enabled)
             {
                 serviceHistory = new ServiceHistory(); historyDay = true; historySequence++;
+                positionedToday.Clear();
+                idleSpots.Clear(); idleResume.Clear(); idleVacated.Clear();
                 StartTrainingDay();
             }
-            historyNight = night;
             float elapsed = Math.Min(.25f, Math.Max(0f, Now - historyAt)); historyAt = Now;
+            SampleHobs(elapsed);
+            ObserveOrderWindow(elapsed);
+            if (historyDay && enabled && !Time.IsPaused) ObserveDishwasherBatches(elapsed);
             if (historyDay)
                 foreach (var a in agents)
                 {
@@ -127,6 +134,18 @@ namespace ChefBot
                 }
         }
         string ServiceHistoryDump() => serviceHistory.Render(Now)
-            + $"TRAINING washer_updates={washPriority.Updates} events={training.Events} updates={training.Updates} points={training.Points} last={lastTrainingEvent} reward={training.LastReward}\n";
+            + $"TRAINING washer_updates={washPriority.Updates} events={training.Events} updates={training.Updates} points={training.Points} last={lastTrainingEvent} reward={training.LastReward}\n"
+            + $"TRAINING_MEAT events={meatTraining.Events} updates={meatTraining.Updates} points={meatTraining.Points} last={meatEvent} action={meatTraining.Action} reward={meatTraining.LastReward}\n"
+            + $"TRAINING_COOK events={cookTraining.Events} updates={cookTraining.Updates} points={cookTraining.Points} last={lastCookEvent} reward={cookTraining.LastReward}\n"
+            + $"REPLAY waiter={training.Replays}/{training.Remembered} cook={cookTraining.Replays}/{cookTraining.Remembered} washer={washPriority.Replays}/{washPriority.Remembered} (reviews/contexts)\n"
+            + RouteSummary("waiter", waiterRoute, waiterRoutes)
+            + RouteSummary("chef", chefRoute, chefRoutes)
+            + DishLearningDump()
+            + DutyMemoryDump()
+            + PrepSequenceDump()
+            + PlatingDump()
+            + HobsDump()
+            + MachinesDump()
+            + $"ORDER_WINDOW updates={orderWindow.Updates} last={windowLast}\n";
     }
 }

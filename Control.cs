@@ -139,7 +139,7 @@ namespace ChefBot
 
         void RefreshMapData()
         {
-            nav.Rebuild(Tiles, p => IsBlockingOccupant(p));
+            RebuildNavigation();
             Snapshot();
             var cells = new List<MapCell>();
             foreach (var a in Appls)
@@ -312,7 +312,7 @@ namespace ChefBot
             if (Now - hudAt < 0.2f) return;
             hudAt = Now;
             EnsureHud();
-            ChefBotHud.Show = (enabled || Now < hudVisibleUntil) && !MapData.Open && !RecordingServer;
+            ChefBotHud.Show = (enabled || Now < hudVisibleUntil) && !MapData.Open && !TrainingVisible;
             if (!ChefBotHud.Show) return;
             var lines = new List<string>
             {
@@ -391,15 +391,29 @@ namespace ChefBot
         }
 
         // ---------- the stock list ----------
-        class PrepEntry { public int Item; public List<int> Extras = new List<int>(); public int Want; public string Why; public int MenuItem; public string Name; }
+        class PrepEntry { public int Item; public List<int> Extras = new List<int>(); public int Want; public string Why; public int MenuItem; public string Name; public bool Manual; }
 
         List<PrepEntry> BuildPrepList()
         {
             var list = BuildPrepListBase();
             if (cfg.MakeSides)
                 foreach (int side in SideItems())
-                    if (!list.Any(x => x.Item == side) && Plan(side, new HashSet<int>(), 0, noLoose: true) != null)
-                        list.Add(new PrepEntry { Item = side, Want = 2, Why = "side dish", Name = RawName(side) });
+                {
+                    // Portion broccoli directly onto the ordered plate from one shared pot.
+                    bool pot = side == BroccoliPolicy.Serving;
+                    int stockItem = pot ? BroccoliPolicy.CookedPot : side;
+                    if (!list.Any(x => x.Item == side || x.Item == stockItem)
+                        && Plan(stockItem, new HashSet<int>(), 0, noLoose: true) != null)
+                        list.Add(new PrepEntry { Item = stockItem, Want = pot ? 1 : 2, Why = "side dish", Name = RawName(stockItem) });
+                }
+            // Keep one shared batch when the earned menu permits mushroom sauce.
+            if (MenuItems().Where(OwnsAutomaticMeal).Any(m => AvailableIngredientsFor(m).Contains(MushroomPolicy.Serving))
+                && !list.Any(e => e.Item == MushroomPolicy.CookedPot)
+                && Plan(MushroomPolicy.CookedPot, new HashSet<int>(), 0, noLoose: true) != null)
+                list.Insert(0, new PrepEntry { Item = MushroomPolicy.CookedPot, Want = 1,
+                    Why = "sauce", Name = RawName(MushroomPolicy.CookedPot) });
+            // Both automatic prep paths share this list. Order production is independent.
+            list.RemoveAll(e => !MeatDecision.AllowPrep(e.Item, e.Manual));
             return list;
         }
 
@@ -409,7 +423,7 @@ namespace ChefBot
             var mine = (cur != null && cur.Spec.Make.Count > 0) ? cur.Spec.Make : cfg.Make;   // the bot's own recipes, else the shared list
             if (mine.Count > 0)
             {
-                foreach (var m in mine) list.Add(new PrepEntry { Item = m.Item, Extras = m.Extras, Want = m.Count, Why = "your list", Name = m.ItemName });
+                foreach (var m in mine) list.Add(new PrepEntry { Item = m.Item, Extras = m.Extras, Want = m.Count, Manual = true, Why = "your list", Name = m.ItemName });
                 return list;
             }
             foreach (int menuItem in MenuItems().Where(OwnsAutomaticMeal))
@@ -442,6 +456,64 @@ namespace ChefBot
                     && !cfg.AllOutputCells.Contains(Nav.Cell(a.Pos)) && Reachable(a))
                 .OrderBy(TacoPrepWalkCost).ThenBy(a => passes.Min(p => (p.Pos - a.Pos).sqrMagnitude)).ThenBy(TacoCounterDistance)
                 .FirstOrDefault(a => GoPath(new HashSet<Vector2Int>(nav.StandingCells(a.Pos))) != null)?.E ?? Entity.Null;
+        }
+
+        // One unplated cut can still become any doneness. Leave a second
+        // interior counter free for plating or a hot-hob recovery.
+        IEnumerable<int> RareReserve()
+        {
+            R = false;
+            const int steak = -1034349623;
+            const string key = "prep:rare-reserve";
+            if (cur == null || cur.Role != BotRole.Cook || cur.Spec.Make.Count != 0 || cfg.Make.Count != 0
+                || MyHeld() != Entity.Null || hobBatches.Count != 0 || ClaimedByOther(key)
+                || !MenuItems().Contains(steak) || !OwnsAutomaticMeal(steak)) yield break;
+            Snapshot();
+            var orders = OpenMeals();
+            var supply = HobSupply();
+            bool looseCut = supply.Any(e => MeatDecision.Steak(ItemId(e)) || ItemId(e) == MeatDecision.Raw);
+            if (LiveLearningActive) rareReservePolicy.ObserveStock(looseCut);
+            var spaces = Appls.Where(a => IsStash(a) && !IsServiceCounter(a) && !ServerBuffet(a)
+                && !IsReturnCounter(a) && !cfg.AllOutputCells.Contains(Nav.Cell(a.Pos))
+                && HobFree(a) && HobSpeed(a) == 0 && CookWalkSteps(a) >= 0).ToList();
+            if (!MeatDecision.CanReserveRare(orders.Count, MealTimingPolicy.Ready(orders, supply, MealMatches),
+                looseCut, spaces.Count)) yield break;
+            var hob = Appls.Where(a => HobFree(a) && HobSpeed(a) > 0 && HobSpeed(a) <= 1
+                && !a.IsConveyor && CookWalkSteps(a) >= 0).OrderBy(a => CookWalkSteps(a)).FirstOrDefault();
+            var source = Appls.FirstOrDefault(a => a.IsProvider && a.Prov.ProvidedItem == MeatDecision.Raw
+                && a.Prov.HasAvailableItems() && Reachable(a) && CookWalkSteps(a) >= 0);
+            if (hob == null || source == null) yield break;
+            if (!ChooseRareReserve(orders.Count, spaces.Count, CookWalkSteps(hob), CookWalkSteps(source))) yield break;
+            var spot = spaces.OrderBy(a => (a.Pos - hob.Pos).sqrMagnitude).First();
+            Claim(key); Reserved.Add(hob.E); Reserved.Add(spot.E);
+            bool reserveMade = false;
+            Entity reserveCut = Entity.Null;
+            try
+            {
+                Status = "Preparing rare steak";
+                foreach (var step in TakeFrom(source.E, MeatDecision.Raw)) yield return step;
+                if (!R || HeldBy(hob.E) != Entity.Null || HeldBy(spot.E) != Entity.Null) { R = false; yield break; }
+                var cut = MyHeld();
+                foreach (var step in PutOn(hob.E)) yield return step;
+                if (!R || HeldBy(hob.E) != cut) { R = false; yield break; }
+                // Stay beside the hob even if a new order arrives midway.
+                foreach (var step in WaitFor(() => HeldIdOf(hob.E) != MeatDecision.Raw || OnFire(hob.E), 15f)) yield return step;
+                if (OnFire(hob.E) || !MeatDecision.Steak(HeldIdOf(hob.E))) { R = false; yield break; }
+                foreach (var step in TakeFrom(hob.E, 0)) yield return step;
+                if (!R || !MeatDecision.Steak(ItemId(MyHeld())) || HeldBy(spot.E) != Entity.Null) { R = false; yield break; }
+                var cooked = MyHeld();
+                foreach (var step in PutOn(spot.E)) yield return step;
+                R = R && HeldBy(spot.E) == cooked;
+                reserveMade = R;
+                if (R) reserveCut = cooked;
+                if (R) { RecordServiceWork("made", cooked, spot.E); Log("PREP steak reserve " + ItemId(cooked) + " counter=" + spot.E.Index); }
+            }
+            finally
+            {
+                if (CompleteRareReservePreparation(reserveMade,reserveCut))
+                    Log("RARE reserve prep=" + (reserveMade ? "made" : "failed"));
+                Reserved.Remove(hob.E); Reserved.Remove(spot.E); Release(key);
+            }
         }
 
         IEnumerable<int> DoPrep()
@@ -623,7 +695,7 @@ namespace ChefBot
                     if (outSpot != Entity.Null && !(autoTaco && FreeTacoCounter() == outSpot)) Reserved.Add(outSpot);
                     Status = $"Making {e.Name}" + (e.Extras.Count > 0 ? " with " + string.Join(", ", e.Extras.Select(RawName)) : "") + $" ({stock}/{e.Want} ready)";
                     Log($"PREP {e.Name} (stock {stock}/{e.Want}, {e.Why})" + (e.Extras.Count > 0 ? " with " + string.Join(", ", e.Extras.Select(RawName)) : ""));
-                    foreach (var _ in ExecHand(fresh, 1)) yield return 0;
+                    foreach (var _ in ExecHand(fresh, 1, stockPrep: true)) yield return 0;
                     if (R && autoTaco && MyHeld() == Entity.Null) { Reserved.Clear(); yield break; }
                     if (!R) { failUntil[key] = Now + (autoTaco ? 2f : 20f); Reserved.Clear(); yield break; }
                     if (outSpot != Entity.Null) Reserved.Remove(outSpot);
@@ -652,8 +724,19 @@ namespace ChefBot
                     else
                     {
                         var made = MyHeld();
-                        foreach (var _ in PutOn(spot)) yield return 0;
-                        if (R) RecordServiceWork("made", made, spot);
+                        CookTurn placement = null;
+                        if (cookOnly && !configuredNow && cur.Spec.Make.Count == 0
+                            && cfg.Make.Count == 0 && e.Item != TacoPrep.Tray && made != Entity.Null)
+                            spot = ChooseCookStockPass(spot, out placement);
+                        bool placed = false;
+                        if (placement != null) Reserved.Add(spot);
+                        try
+                        {
+                            foreach (var _ in PutOn(spot)) yield return 0;
+                            placed = R && made != Entity.Null && HeldBy(spot) == made;
+                            if (placed) RecordServiceWork("made", made, spot);
+                        }
+                        finally { FinishCookPass(placement, placed); }
                     }
                     Reserved.Clear();
                     if (tacoParked && Appls.Any(a => a.Id == TacoPrep.Buffet) && FreeTacoCounter() == Entity.Null)
@@ -688,6 +771,11 @@ namespace ChefBot
                         yield break;
                     }
                 }
+            }
+            if (cookOnly && !waitingOnSomething && !automaticTacos)
+            {
+                foreach (var step in RareReserve()) yield return step;
+                if (R || MyHeld() != Entity.Null) yield break;
             }
             Status = tacoSwapBlocked ? "Waiting: free counter needed to swap buffet trays" : waitingOnSomething ? "Waiting - something is busy, retrying shortly" : "Idle - everything on your list is stocked";
             R = false;

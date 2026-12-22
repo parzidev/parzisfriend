@@ -19,7 +19,7 @@ namespace ChefBot
             && (dirtyIds.Contains(ItemId(MyHeld())) || CleanIds().Contains(ItemId(MyHeld())));
 
         bool ServerDishReachable(Appl a) => nav.ServicePath(MyPos,
-            new HashSet<Vector2Int>(nav.StandingCells(a.Pos)), true, MovementTraffic()) != null;
+            ServiceCells(a.E, a.Pos), true, MovementTraffic()) != null;
 
         bool ServerHasWashWork()
         {
@@ -51,7 +51,7 @@ namespace ChefBot
                                 p.Prov.Available, p.Prov.Maximum, p.Prov.PreventReturns))) return true;
                     }
                     if (BulkWasher(a) && a.Prov.Available > 0 && dirtyIds.Contains(a.Prov.ProvidedItem)
-                        && (a.Id != -823922901 || EntityManager.HasComponent<Kitchen.CIsInactive>(a.E))) return true;
+                        && WasherReady(a)) return true;
                     if (a.IsSink && a.HasHolder && dirtyIds.Contains(a.HeldId)
                         && (!DishNeedsClearing(a.HeldId) || CanClearPlateRemains()))
                     {
@@ -85,6 +85,8 @@ namespace ChefBot
                     else
                         foreach (var step in DoWash(Entity.Null, true)) yield return step;
                 }
+                else if (dutyTurns.TryGetValue(agent, out var turn) && turn.Action == DutyPolicy.Clear)
+                    foreach (var step in ClearForService(turn)) yield return step;
                 else
                     foreach (var step in DishCycle()) yield return step;
                 worked = R;

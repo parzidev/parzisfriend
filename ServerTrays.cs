@@ -104,7 +104,7 @@ namespace ChefBot
         }
 
         List<Vector3> ServerPath(Appl a, bool allowKitchen) => nav.ServicePath(MyPos,
-            new HashSet<Vector2Int>(nav.StandingCells(a.Pos)), allowKitchen);
+            ServiceCells(a.E, a.Pos), allowKitchen, MovementTraffic());
 
         bool ServerSource(Appl a, bool cheese, Entity group) => ServerAvailableSource(a, cheese)
             && ServerCanAllocateTaco(group, cheese, HeldBy(a.E));
