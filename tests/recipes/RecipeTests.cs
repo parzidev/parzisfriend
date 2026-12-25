@@ -10,6 +10,17 @@ namespace ChefBot
 {
     public partial class ChefBotSystem
     {
+        // A real kitchen with one stack of pots and something on a counter. Which way leads to a pot?
+        internal string TestPot(int stackLeft, int onCounter)
+        {
+            const int Pot = -486398094; Appls.Clear();
+            Appls.Add(new Appl { E = new Unity.Entities.Entity { Index = 1 }, IsProvider = true, Prov = new Kitchen.CItemProvider { ProvidedItem = Pot, Available = stackLeft, Maximum = 3, ProvidedComponents = new KitchenData.ItemList() } });
+            if (onCounter != 0) Appls.Add(new Appl { E = new Unity.Entities.Entity { Index = 2 }, HasHolder = true, HeldId = onCounter });
+            solved = false; var plan = Plan(Pot, new HashSet<int>(), 0); Appls.Clear(); solved = false;
+            return plan == null ? "none" : plan.Kind.ToString();
+        }
+        internal bool TestSame(int item) { BuildIndexes(); return Data.TryGet<Item>(item, out var i) && SameEveryTime(i); }
+        internal static bool TestStocked(int left, int most) => Stocked(new Kitchen.CItemProvider { ProvidedItem = 1, Available = left, Maximum = most });
         internal Node TestOrder(int item, List<int> comps)
         {
             abstractMode = true; solved = false;
@@ -22,6 +33,22 @@ namespace ChefBot
             if (n.Kind == NK.Compose || n.Kind == NK.Frozen) return n.Parts.SelectMany(TestContents).Concat(new[] { n.Item }).ToList();
             return new List<int> { n.Item }.Concat(n.Child == null ? new List<int>() : TestContents(n.Child)).ToList();
         }
+        // Every portion in a plan must be one the general portion action can really take: which hand holds what, and which button.
+        internal IEnumerable<string> TestPortions(Node n, bool emptyHand = true)
+        {
+            if (n.Kind == NK.Split && n.Item != n.Child.Item && Data.TryGet<Item>(n.Child.Item, out var pot))
+            {
+                TestTaken.Add(n.Child.Item);
+                bool act = !pot.PreventExplicitSplit, grab = !emptyHand && pot.AllowSplitMerging;
+                if (!act && !grab && pot.ID != TacoPrep.Tray) yield return "no way to take " + Dump.Name(n.Item) + " from " + pot.name + (emptyHand ? " by hand" : " onto a plate");
+                foreach (var left in pot.SplitDepletedItems)
+                    if (left.ID != n.Item && left.DisposesTo == null && left.DedicatedProvider == null && !UsedSomewhere(left.ID)) TestLeft.Add(pot.name + " leaves " + left.name);
+            }
+            if (n.Child != null) foreach (var x in TestPortions(n.Child)) yield return x;
+            for (int i = 0; i < n.Parts.Count; i++) foreach (var x in TestPortions(n.Parts[i], i == 0)) yield return x;
+        }
+        internal readonly HashSet<int> TestTaken = new HashSet<int>(); internal readonly SortedSet<string> TestLeft = new SortedSet<string>();
+        bool UsedSomewhere(int id) => Data.Get<ItemGroup>().Any(g => g.DerivedSets.Any(s => s.Items.Any(i => i.ID == id)));
         // step rows: id, hands, cook, burn, portions, needs. The last row (cook = 0, portions = 1) is the plate itself.
         // Hands are split into walks (scaled per kitchen) and fixed work.
         internal string TestWork(Node root)
@@ -91,6 +118,15 @@ namespace ChefBot
             GameData.Load(a[0]);
             var bot = new ChefBotSystem();
             if (a.Length > 1) { Dump.Dir = a[1]; bot.WriteCookbook(); Console.WriteLine(ChefBotSystem.LastLog); }
+            int wrong = 0; void Expect(bool good, string what) { if (!good) { wrong++; Console.WriteLine("FAIL " + what); } }
+            Expect(!ChefBotSystem.TestStocked(0, 3) && ChefBotSystem.TestStocked(1, 3) && ChefBotSystem.TestStocked(0, 0), "an emptied stack is empty, a crate never is");
+            const int UsedSoup = 1859809622; string way;
+            Expect((way = bot.TestPot(1, UsedSoup)) == "Fetch", "a clean pot comes first: " + way);
+            Expect((way = bot.TestPot(0, UsedSoup)) == "Empty", "a used pot is emptied when the stack is out: " + way);
+            Expect((way = bot.TestPot(0, 0)) == "none", "no pot from an empty stack: " + way);
+            Expect(bot.TestSame(-1089548751), "a pot of bolognese left over serves the next order");
+            Expect(!bot.TestSame(-1196800934), "a pizza with its own toppings does not");
+            Console.WriteLine("kitchen checks wrong=" + wrong);
             int ok = 0, bad = 0; var failed = new SortedDictionary<string, string>();
             foreach (var item in GameData.Main.Get<Dish>().SelectMany(d => d.UnlocksMenuItems).Select(m => m.Item).Distinct().OrderBy(i => i.name))
             {
@@ -102,12 +138,13 @@ namespace ChefBot
                     foreach (var p in some.Where((x, i) => i % Math.Max(1, some.Count / 8) == 0).Take(8))
                         File.AppendAllText(a[3], item.name + "\t" + bot.TestWork(p) + "\n");
                 }
+                foreach (var stuck in bot.TestOnHob(item.ID, orders[0])) { Console.WriteLine("FAIL waits: " + stuck); bad++; }
                 int good = 0; string first = null;
                 foreach (var order in orders)
                 {
                     var plan = bot.TestOrder(item.ID, order);
-                    string why = plan == null ? "no plan" : null;
-                    if (plan != null)
+                    string why = plan == null ? "no plan" : bot.TestPortions(plan).FirstOrDefault();
+                    if (plan != null && why == null)
                     {
                         var have = bot.TestContents(plan);
                         foreach (var want in order.GroupBy(x => x))
@@ -126,6 +163,14 @@ namespace ChefBot
                 if (first != null) failed[item.name] = good + "/" + orders.Count + "  " + first;
             }
             foreach (var f in failed) Console.WriteLine("FAIL " + f.Key + " " + f.Value);
+            foreach (var l in bot.TestLeft) Console.WriteLine("note: " + l);
+            foreach (int soup in new[] { -1284423669, 1684936685 }) if (!bot.TestPieces(soup)) { Console.WriteLine("FAIL waits: meat soup cannot be started ahead " + soup); bad++; }
+            if (bot.TestPieces(1936140106)) { Console.WriteLine("FAIL waits: steak left its own scheduler"); bad++; }
+            foreach (var fill in bot.TestFills) Console.WriteLine("pot " + fill);
+            if (!bot.TestFills.Any(f => f.StartsWith("fill Soup - Meat Raw"))) { Console.WriteLine("FAIL waits: meat no longer goes into the pot"); bad++; }
+            if (bot.TestFills.Any(f => f.StartsWith("fill Bolognese"))) { Console.WriteLine("FAIL waits: an empty pot would be put into the mince"); bad++; }
+            Console.WriteLine("pots watched=" + bot.TestHobs);
+            Console.WriteLine("portioned foods covered=" + bot.TestTaken.Count);
             foreach (var w in ChefBotSystem.Warnings) Console.WriteLine(w);
             Console.WriteLine("orders ok=" + ok + " failed=" + bad + " items failed=" + failed.Count);
             return bad == 0 ? 0 : 1;

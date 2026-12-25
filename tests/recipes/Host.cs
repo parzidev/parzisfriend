@@ -34,6 +34,8 @@ namespace ChefBot
         List<int> TacoComponents(Entity e) => new List<int>(); bool TryPartialSteakOrder(Order o, out Node n) { n = null; return false; }
         IEnumerable<int> TakeFrom(Entity e, int i) { yield break; } IEnumerable<int> PutOn(Entity e) { yield break; } IEnumerable<int> ExecHand(Node n, int d) { yield break; }
         IEnumerable<int> Go(Entity e) { yield break; } IEnumerable<int> Work(Entity e, Func<bool> f, float t, Action a = null) { yield break; } IEnumerable<int> Pause(float t) { yield break; }
-        Entity MyHeld() => default; bool R;
+        Entity MyHeld() => default; bool R; bool CanEmptyVessel() => true;
+        float StepTrouble(NK kind, int item) => 0;
+        readonly Dictionary<Entity, float> parkedPlates = new Dictionary<Entity, float>(); void CounterMissed(List<Vector3> pts, float best) { }
     }
 }

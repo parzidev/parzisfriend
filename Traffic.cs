@@ -89,11 +89,19 @@ namespace ChefBot
                 foreach (var a in Appls)
                     if (EntityManager.HasComponent<CApplianceChair>(a.E)) aisle.Add(Nav.Cell(a.Pos));
                 var clear = UsesServiceNavigation ? nav.ServicePath(MyPos, allowed, false, aisle) : nav.Path(MyPos, allowed, aisle);
+                // Go around tiles where it has held teammates up, unless that is a long detour.
+                var costly = CostlyTiles();
+                if (costly.Count > 0)
+                {
+                    costly.ExceptWith(allowed); costly.Remove(Nav.Cell(MyPos)); costly.UnionWith(aisle);
+                    var quiet = UsesServiceNavigation ? nav.ServicePath(MyPos, allowed, false, costly) : nav.Path(MyPos, allowed, costly);
+                    if (quiet != null && (clear == null || quiet.Count <= clear.Count + 4)) return quiet;
+                }
                 if (clear != null) return clear;
             }
             if (UsesServiceNavigation) return nav.ServicePath(MyPos, allowed, !takingOrder && (CleanerWasteNavigation || ServerWashNavigation), blocked);
             // A cook already at work must not route out through the dining room.
-            if (cur != null && cur.Role == BotRole.Cook && nav.IsKitchen(MyPos))
+            if (cur != null && cur.Role == BotRole.Cook && nav.IsKitchen(MyPos) && !toolReturns.Contains(cur.Index))
             {
                 allowed.RemoveWhere(c => !nav.IsKitchen(Nav.Center(c)));
                 blocked.UnionWith(nav.RoomCells().Where(c => !nav.IsKitchen(Nav.Center(c))));
@@ -115,12 +123,14 @@ namespace ChefBot
             }
             // Use actual teammate positions: cell centres miss fractional overlaps.
             // A washer already close to someone must still be able to escape.
+            // With a guest's plate in hand an idle teammate half a step off the lane must not stop it.
+            float room = ReliefServing && MyHeld() != Unity.Entities.Entity.Null ? .42f : .81f;
             if (IsLearningDishwasher)
                 foreach (var p in TeammatePositions())
                 {
                     var relative = p - from; relative.y = 0;
                     float along = length < 0.0001f ? 0 : Mathf.Clamp01(Vector3.Dot(relative, delta) / length);
-                    if (FlatDistance(p, from + delta * along) < 0.81f
+                    if (FlatDistance(p, from + delta * along) < room
                         && (length < 0.0001f || Vector3.Dot(relative, delta) > 0)) return true;
                 }
             return UsesServiceNavigation && !IsLearningDishwasher && ServerTraffic().Any(c =>
@@ -130,6 +140,11 @@ namespace ChefBot
         IEnumerable<Vector3> TeammatePositions() => agents
             .Where(a => a != cur && !a.RemoveMe && HasInteractionPosition(a.Me))
             .Select(a => PosOf(a.Me));
+
+        // The dishwasher gives way to a cook or waiter who is trying to walk right beside it.
+        BotAgent PassingTeammate() => !IsLearningDishwasher ? null : agents.FirstOrDefault(a => a != cur && !a.RemoveMe
+            && (a.Role == BotRole.Cook || a.Role == BotRole.Server) && HasInteractionPosition(a.Me)
+            && a.Body.MoveWorld.sqrMagnitude > .25f && FlatDistance(PosOf(a.Me), MyPos) < 1.96f);
 
         bool WasherNearCook() => IsLearningDishwasher && agents.Any(a => a != cur && !a.RemoveMe
             && a.Role == BotRole.Cook && HasInteractionPosition(a.Me)
@@ -181,6 +196,15 @@ namespace ChefBot
             {
                 var path = GoPath(new HashSet<Vector2Int> { c });
                 if (path == null || path.Count != 1 || StepHasTraffic(me, path[0])) continue;
+                if (PassingTeammate() is BotAgent other)
+                {
+                    // Half a step only bounced back into the same doorway. Clear the tile completely
+                    // and stay clear until the teammate is through.
+                    foreach (var _ in WalkShortStep(path[0], 0.9f)) yield return 0;
+                    float limit = Now + 1.5f;
+                    while (Now < limit && PassingTeammate() == other && Nav.Cell(MyPos) != Nav.Cell(me)) { body.MoveWorld = Vector2.zero; yield return 0; }
+                    yield break;
+                }
                 foreach (var _ in WalkShortStep(path[0], 0.3f)) yield return 0;
                 yield break;
             }
@@ -221,8 +245,10 @@ namespace ChefBot
             var path = GoPath(goals);
             if (path != null && path.Count > 0)
                 foreach (var _ in WalkShortStep(path[0], 0.3f)) yield return 0;
-            else
+            // The way out is taken: step out of the way once, then stand still instead of bouncing beside the cook.
+            else if (!IsLearningDishwasher || PassingTeammate() != null || WasherNearCook())
                 foreach (var _ in YieldServerTraffic()) yield return 0;
+            else body.MoveWorld = Vector2.zero;
         }
 
         // Travel back during the refill, leaving the final approach clear
@@ -249,6 +275,13 @@ namespace ChefBot
                 yield break;
             }
             var me = MyPos;
+            // Whoever carries a guest's plate goes first: an idle waiter at the pass clears the way.
+            if (IsServer && !opening && MyHeld() == Unity.Entities.Entity.Null && agents.Any(a => a != cur && !a.RemoveMe && reliefTrips.Contains(a.Index)
+                && HasInteractionPosition(a.Me) && HeldBy(a.Me) != Unity.Entities.Entity.Null && FlatDistance(PosOf(a.Me), me) < 2.9f))
+            {
+                foreach (var _ in YieldServerTraffic()) yield return 0;
+                yield break;
+            }
             var customers = CustomerPositions();
             HashSet<Vector2Int> reservedLane = null;
             if (!opening && (IsServer || IsLearningDishwasher) && OpenMeals().Count > 0)
@@ -424,7 +457,7 @@ namespace ChefBot
                 .OrderBy(c => IsLearningDishwasher && directions.Any(d => nav.IsOutside(Nav.Center(c + d))))
                 .ThenBy(c => FlatDistance(Nav.Center(c), center) * (IsLearningDishwasher ? 2f : 1f)
                     + directions.Count(d => !nav.Walkable(c + d)) * 2f
-                    + (IsLearningDishwasher ? (washerLanes.Contains(c) ? 5f : 0f)
+                    + (IsLearningDishwasher ? (washerLanes.Contains(c) ? 5f : 0f) + 40f * Manners().TileCost(MannersPolicy.Key(c.x, c.y))
                         + washerEntrances.Sum(e => Mathf.Max(0, 4f - FlatDistance(Nav.Center(e), Nav.Center(c))) * 4f)
                         + TeammatePositions().Sum(p => Mathf.Max(0, 4f - FlatDistance(p, Nav.Center(c))) * 3f) : 0f)
                     + Appls.Where(a => a.IsTable || IsReturnCounter(a))

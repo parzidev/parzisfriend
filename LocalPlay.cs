@@ -25,6 +25,8 @@ namespace ChefBot
             var choice = GetSingleton<SSelectedLocation>().Selected;
             if (choice.State == SaveState.Empty && GetSingleton<SDay>().Day <= 1 && Directory.Exists(directory))
                 Directory.Move(directory, directory + "-previous-" + Guid.NewGuid().ToString("N"));
+            try { string from = LocalLearning.CarryOver(Path.Combine(Dump.Dir, "learning"), directory); if (from != null) Log("LEARN new restaurant starts with what was learned in " + from); }
+            catch (Exception ex) { Log("LEARN nothing carried over: " + ex.Message); }
             WorkshopSeed.Install(typeof(ChefBotSystem).Assembly, directory);
             returnedToLobby = false;
             if (livePpoActive) LivePpoStop();

@@ -148,7 +148,7 @@ namespace ChefBot
                 // below still decide availability and recipe compatibility.
                 bool cookRoutes = cur != null && cur.Role == BotRole.Cook;
                 var leaves = cookRoutes
-                    ? Appls.Where(a => (a.IsProvider && a.Prov.ProvidedItem != 0 && a.Prov.ProvidedComponents.IsNonGroup && a.Prov.HasAvailableItems() && (a.Prov.ProvidedItem != 793377380 || LivePlateSource(a)))
+                    ? Appls.Where(a => (a.IsProvider && a.Prov.ProvidedItem != 0 && a.Prov.ProvidedComponents.IsNonGroup && Stocked(a.Prov) && (a.Prov.ProvidedItem != 793377380 || LivePlateSource(a)))
                         || (a.HeldId != 0 && !a.IsTable && !a.IsBin && (!a.IsProvider || a.Id == -1609758240) && !a.IsSink && LooseOk(a)))
                         .Where(a => !Reserved.Contains(a.E) && Reachable(a))
                         .Select(a => new { Target = a, Walking = CookPickupCost(a) })
@@ -157,7 +157,7 @@ namespace ChefBot
                 foreach (var leaf in leaves)
                 {
                     var a = leaf;
-                    if (!CookStockClaimed(a) && a.IsProvider && a.Prov.ProvidedItem != 0 && a.Prov.ProvidedComponents.IsNonGroup && a.Prov.HasAvailableItems() && (a.Prov.ProvidedItem != 793377380 || LivePlateSource(a)) && !fetch.ContainsKey(a.Prov.ProvidedItem) && Reachable(a))
+                    if (!CookStockClaimed(a) && a.IsProvider && a.Prov.ProvidedItem != 0 && a.Prov.ProvidedComponents.IsNonGroup && Stocked(a.Prov) && (a.Prov.ProvidedItem != 793377380 || LivePlateSource(a)) && !fetch.ContainsKey(a.Prov.ProvidedItem) && Reachable(a))
                         fetch[a.Prov.ProvidedItem] = new Opt { Kind = NK.Fetch, Cost = 2, Ent = a.E };
                     if (!AheadCooking(a) && !CookStockClaimed(a) && a.HeldId != 0 && !a.IsTable && !a.IsBin && (!a.IsProvider || a.Id == -1609758240) && !a.IsSink && !Reserved.Contains(a.E) && !pickup.ContainsKey(a.HeldId) && (a.HeldId != 793377380 || LivePlateSource(a)) && LooseOk(a) && Reachable(a))
                         pickup[a.HeldId] = new Opt { Kind = NK.Pickup, Cost = 1, Ent = a.E };
@@ -175,6 +175,7 @@ namespace ChefBot
 
                 void Try(int id, Opt o)
                 {
+                    if (o.Kind != NK.Fetch && o.Kind != NK.Pickup && o.Kind != NK.Await) o.Cost += StepTrouble(o.Kind, id);   // look for another route when this step keeps failing
                     if (o.Cost < C(id)) { cost[id] = o.Cost; choice[id] = o; changed = true; }
                     if (o.Kind != NK.Pickup && o.Kind != NK.Await && o.Cost < CNL(id)) { costNL[id] = o.Cost; choiceNL[id] = o; changed = true; }
                 }
@@ -189,6 +190,11 @@ namespace ChefBot
                     if (id == -748726515 && C(-1514413821) < INF
                         && (abstractMode || Appls.Any(a => a.IsSink && Reachable(a))))
                         Try(id, new Opt { Kind = NK.Drain, Cost = C(-1514413821) + 3 });
+
+                    // Out of clean pots: a used one is a pot again once it is emptied into the bin.
+                    if (!abstractMode && spentOf.TryGetValue(id, out var spent))
+                        foreach (var used in spent)
+                            if (pickup.ContainsKey(used.ID) && CanEmptyVessel()) Try(id, new Opt { Kind = NK.Empty, Cost = C(used.ID) + 5, Parent = used });
 
                     if (madeBy.TryGetValue(id, out var derivs))
                         foreach (var d in derivs)
@@ -287,6 +293,11 @@ namespace ChefBot
                 {
                     var child = Build(-1514413821, false, depth + 1);
                     return child == null ? null : new Node { Kind = NK.Drain, Item = x, Child = child, Cost = child.Cost + 3 };
+                }
+                case NK.Empty:
+                {
+                    var child = Build(o.Parent.ID, false, depth + 1);
+                    return child == null ? null : new Node { Kind = NK.Empty, Item = x, Child = child, Cost = child.Cost + 5 };
                 }
                 case NK.Process:
                 {

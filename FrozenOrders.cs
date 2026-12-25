@@ -52,7 +52,7 @@ namespace ChefBot
                 if (!EntityManager.Exists(part.Provider)) { R = false; yield break; }
                 var p = EntityManager.GetComponentData<CVariableProvider>(part.Provider);
                 var supply = EntityManager.GetComponentData<CItemProvider>(part.Provider);
-                if (p.Provide == part.Item && supply.ProvidedItem == part.Item && supply.HasAvailableItems())
+                if (p.Provide == part.Item && supply.ProvidedItem == part.Item && Stocked(supply))
                 {
                     foreach (var x in TakeFrom(part.Provider, part.Item)) yield return x;
                     R = R && ItemId(MyHeld()) == part.Item;

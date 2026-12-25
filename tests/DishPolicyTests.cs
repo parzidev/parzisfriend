@@ -83,6 +83,24 @@ namespace ChefBot
                 DishPolicy.StationPrior(false, 0, 1, 3, 0, 1, 1, 1, 5), "urgent clean stock favors earlier sink recovery");
             Check(DishPolicy.StationPrior(true, 0, 4, 0, 4, 1, 1, 1, 10) < estimates["sink"], "unavailable dirty supply gives no imaginary batch benefit");
             Check(DishPolicy.StationPrior(true, 0, 4, 3, 4, 1, 30, 1, 10) < estimates["sink"], "long machine travel can favor sink");
+            // Measured in a real restaurant: one dirty plate, eleven clean ones, guests still eating.
+            Func<int, int, int, float> single = (clean, wanted, eating) => DishPolicy.StationPrior(true, 0, 4, 0, clean, wanted, 2.6f, 6, 10, eating)
+                - DishPolicy.StationPrior(false, 0, 1, 0, clean, wanted, 1.1f, 7, 2.7f, eating);
+            Check(single(11, 3, 3) > 0, "the first plate goes into the machine when more are on the way");
+            Check(single(11, 0, 0) < 0, "the very last plate is quicker in the sink");
+            Check(single(2, 3, 3) < 0, "the sink still saves the day when plates run short");
+            foreach (bool machineNear in new[] { true, false })
+            {
+                var learner = new DishPolicy(); var start = new System.Collections.Generic.Dictionary<string, float> { { "sink", .3f }, { "machine", .3f } };
+                learner.Choose("w", options, start, 1, 0);
+                for (int i = 0; i < 200; i++)
+                {
+                    double t = i * 200; learner.Reset(); learner.Begin(1, "w", "sink", t); learner.Withdraw(1, "w", "sink"); learner.Observe(1, .8f, t + 6); learner.Complete("w", "sink", DishPolicy.WashReward(6));
+                    t += 100; learner.Reset(); learner.Begin(1, "w", "machine", t); learner.Withdraw(1, "w", "machine"); learner.Begin(1, "x", "a", t + 10); learner.Begin(1, "x", "b", t + 25);
+                    learner.Observe(1, .8f, t + 50); learner.Complete("w", "machine", DishPolicy.WashReward(machineNear ? 3 : 10));
+                }
+                Check(learner.Choose("w", options, 1, 0) == (machineNear ? "machine" : "sink"), "the worker's own time decides, not how soon one plate is dry: " + machineNear);
+            }
             for (int i = 0; i < 100; i++)
             {
                 batchPolicy.Complete("batch", "machine", -.5f);

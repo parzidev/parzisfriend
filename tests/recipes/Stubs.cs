@@ -75,7 +75,7 @@ namespace KitchenData
         public ItemStorage ItemStorageFlags;
         public List<ItemProcess> DerivedProcesses = new List<ItemProcess>();
         public Item SplitSubItem; public int SplitCount; public List<Item> SplitDepletedItems = new List<Item>();
-        public bool SplitByComponents, SplitByCopying, AllowSplitMerging; public Item SplitByComponentsHolder, SplitByComponentsWrapper;
+        public bool SplitByComponents, SplitByCopying, AllowSplitMerging, PreventExplicitSplit; public Item SplitByComponentsHolder, SplitByComponentsWrapper;
         public Appliance DedicatedProvider; public Item DisposesTo, DirtiesTo;
         public List<Item> SatisfiedBy = new List<Item>(), NeedsIngredients = new List<Item>();
     }
@@ -173,8 +173,8 @@ namespace KitchenData
                     }
                     var sp = Regex.Match(line, @" split=(.*?)x(\d+) depleted=\[(.*?)\]");
                     if (sp.Success) { it.SplitSubItem = I(sp.Groups[1].Value); it.SplitCount = int.Parse(sp.Groups[2].Value); it.SplitDepletedItems = sp.Groups[3].Value.Split(',').Select(I).Where(x => x != null).ToList(); }
-                    var sc = Regex.Match(line, @" splitComp=\[byComp=(\w+) copy=(\w+) holder=(.*?) wrapper=(.*?) count=(\d+) allowMerge=(\w+)");
-                    if (sc.Success) { it.SplitByComponents = sc.Groups[1].Value == "True"; it.SplitByCopying = sc.Groups[2].Value == "True"; it.SplitByComponentsHolder = I(sc.Groups[3].Value); it.SplitByComponentsWrapper = I(sc.Groups[4].Value); it.SplitCount = int.Parse(sc.Groups[5].Value); it.AllowSplitMerging = sc.Groups[6].Value == "True"; }
+                    var sc = Regex.Match(line, @" splitComp=\[byComp=(\w+) copy=(\w+) holder=(.*?) wrapper=(.*?) count=(\d+) allowMerge=(\w+) noExplicit=(\w+)");
+                    if (sc.Success) { it.SplitByComponents = sc.Groups[1].Value == "True"; it.SplitByCopying = sc.Groups[2].Value == "True"; it.SplitByComponentsHolder = I(sc.Groups[3].Value); it.SplitByComponentsWrapper = I(sc.Groups[4].Value); it.SplitCount = int.Parse(sc.Groups[5].Value); it.AllowSplitMerging = sc.Groups[6].Value == "True"; it.PreventExplicitSplit = sc.Groups[7].Value == "True"; }
                     it.SatisfiedBy = List(line, "satisfiedBy").Split(',').Select(I).Where(x => x != null).ToList();
                     it.NeedsIngredients = List(line, "needs").Split(',').Select(I).Where(x => x != null).ToList();
                     it.DisposesTo = I(Field(line, "disposesTo")); it.DirtiesTo = I(Field(line, "dirtiesTo"));

@@ -27,7 +27,7 @@ namespace ChefBot
         public HashSet<int> Ban = new HashSet<int>();
         public string Status = "";
         public bool ReadyPressed; public int ReadyHold;
-        public float JoinStart;
+        public float JoinStart; public int SettleFrames;
         public int Errors;
         public bool RemoveMe;
         public string Name => DisplayName + " (" + (Role == BotRole.Dishwasher && Spec.CleanFloorsOnly ? "Cleaner" : RoleLabel(Role)) + ")";

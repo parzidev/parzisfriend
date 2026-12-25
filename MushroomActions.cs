@@ -11,7 +11,7 @@ namespace ChefBot
             R = false;
             if (MyHeld() != Entity.Null) yield break;
             Snapshot();
-            var existing = Appls.Where(a => !a.IsTable && !a.IsBin && !Reserved.Contains(a.E)
+            var existing = Appls.Where(a => !AheadCooking(a) && !a.IsTable && !a.IsBin && !Reserved.Contains(a.E)
                 && !agents.Any(agent => agent != cur && agent.Reserved.Contains(a.E))
                 && MushroomPolicy.Resumable(a.HeldId, FrozenComponents(a.Held)) && Reachable(a))
                 .OrderByDescending(a => FrozenComponents(a.Held).Count).ThenBy(CookPickupCost).FirstOrDefault();
@@ -55,24 +55,6 @@ namespace ChefBot
                 finally { Reserved.Remove(counter); }
             }
             R = MushroomPolicy.Complete(ItemId(MyHeld()), FrozenComponents(MyHeld()));
-        }
-
-        IEnumerable<int> PortionMushroom(Entity source)
-        {
-            R = false;
-            if (HeldIdOf(source) != MushroomPolicy.CookedPot || OnFire(source)
-                || agents.Any(a => a != cur && a.Reserved.Contains(source))) yield break;
-            var before = FrozenComponents(MyHeld());
-            if (before.Contains(MushroomPolicy.Serving)) yield break;
-            bool added = Reserved.Add(source);
-            try
-            {
-                foreach (var step in Work(source,
-                    () => MushroomPolicy.PortionMatches(before, FrozenComponents(MyHeld()))
-                        || HeldIdOf(source) != MushroomPolicy.CookedPot, 5f)) yield return step;
-                R = MushroomPolicy.PortionMatches(before, FrozenComponents(MyHeld()));
-            }
-            finally { if (added) Reserved.Remove(source); }
         }
     }
 }

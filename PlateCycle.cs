@@ -123,6 +123,18 @@ namespace ChefBot
         {
             Snapshot();
             var spot = FreeStash(MyPos);
+            if (IsLearningDishwasher)
+            {
+                // Close by, but not where the cook has been missing counters, and not across the kitchen to the pass.
+                float best = float.MaxValue;
+                foreach (var a in Appls.Where(a => IsStash(a) && a.Held == Entity.Null && !Reserved.Contains(a.E) && !ServerBuffet(a) && !IsReturnCounter(a)
+                    && !cfg.AllOutputCells.Contains(Nav.Cell(a.Pos)) && Reachable(a)))
+                {
+                    var path = GoPath(new HashSet<UnityEngine.Vector2Int>(nav.StandingCells(a.Pos))); if (path == null) continue;
+                    float cost = path.Count / 3f + 2f * Manners().ParkCost(SpotKey(a.Pos)) + (IsServiceCounter(a) ? 3f : 0);
+                    if (cost < best) { best = cost; spot = a.E; }
+                }
+            }
             R = false;
             if (spot == Entity.Null) yield break;
             foreach (var _ in PutOn(spot)) yield return 0;
@@ -224,14 +236,14 @@ namespace ChefBot
                     }
                     else foreach (var _ in Work(a.E, () => CleanIds().Contains(LiveProviderItem(a.E)), 30f, () => acted = true)) yield return 0;
                     if (!CleanIds().Contains(LiveProviderItem(a.E))) { R = false; yield break; }
-                    foreach (var _ in TakeFrom(a.E, LiveProviderItem(a.E))) yield return 0;
+                    foreach (var _ in TakeFrom(a.E, LiveProviderItem(a.E), exact: true)) yield return 0;
                 }
                 else
                 {
                     if (automatic) { R = true; yield break; }
                     foreach (var _ in Work(a.E, () => HeldIdOf(a.E) != dirty, 60f, () => acted = true)) yield return 0;
                     if (!CleanIds().Contains(HeldIdOf(a.E))) { R = false; yield break; }
-                    foreach (var _ in TakeFrom(a.E, HeldIdOf(a.E))) yield return 0;
+                    foreach (var _ in TakeFrom(a.E, HeldIdOf(a.E), exact: true)) yield return 0;
                 }
                 if (R)
                 {

@@ -35,7 +35,7 @@ namespace ChefBot
                 bool simple = parts.Count == 3 && pot != null && water != null && raw != null
                     && parts.All(p => p.Kind == NK.Fetch && PotOverlapFree(AppOf(p.Provider))
                         && AppOf(p.Provider).IsProvider && AppOf(p.Provider).Prov.ProvidedItem == p.Item
-                        && AppOf(p.Provider).Prov.HasAvailableItems()) && DirectIngredient(water) && !DirectIngredient(raw);
+                        && Stocked(AppOf(p.Provider).Prov)) && DirectIngredient(water) && !DirectIngredient(raw);
                 if (simple)
                 {
                     hob = FindWorkstation(BroccoliPolicy.RawPot, MeatDecision.CookProcess, out bool automatic,

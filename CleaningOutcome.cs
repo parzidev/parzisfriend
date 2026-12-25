@@ -8,6 +8,8 @@ namespace ChefBot
         internal bool Executed;
         internal int Collected, Freed, Washed, Started;
         internal bool Cleaned;
+        internal double Worth;    // seconds per minute teammates were losing on the cleaned spot
+        internal double Hindered; // seconds teammates lost to this trip
         double seconds, pressureSeconds;
         internal void Tick(double elapsed, int waiting, int blocked)
         {
@@ -22,10 +24,10 @@ namespace ChefBot
             {
                 if (!Executed) return 0;
                 double cost = seconds * .01 + pressureSeconds * .025;
-                double progress = Collected * .2 + Freed + Washed * .6 + Started * .25 + (Cleaned ? .35 : 0);
+                double progress = Collected * .2 + Freed + Washed * .6 + Started * .25 + (Cleaned ? .1 + Math.Min(.8, Math.Max(0, Worth) * .2) : 0);
                 // A stack decrease is useful even before the last plate frees the table.
                 // Delay reduces that credit without relabeling confirmed work as failure.
-                return (float)(Progress ? progress / (1 + cost) : -.2 - cost);
+                return (float)((Progress ? progress / (1 + cost) : -.2 - cost) - Math.Min(1, Math.Max(0, Hindered) * .25));
             }
         }
     }
@@ -51,6 +53,12 @@ namespace ChefBot
                 if (actions[i] != null && now - actions[i].At < Math.Min(40, 10 * actions[i].Count))
                     available &= ~(1 << i);
             return available == 0 ? mask : available;
+        }
+        internal bool Failed(int owner, int action, double now)
+        {
+            Clock(now);
+            return failures.TryGetValue(owner, out var actions) && actions[action] != null
+                && now - actions[action].At < Math.Min(40, 10 * actions[action].Count);
         }
         internal void Observe(int owner, int action, CleaningOutcome outcome, double now)
         {

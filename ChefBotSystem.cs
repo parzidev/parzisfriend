@@ -44,7 +44,7 @@ namespace ChefBot
             doorQ = GetEntityQuery(typeof(SQueueMarker), typeof(CPatience));
             layoutFeaturesQ = GetEntityQuery(typeof(CLayoutFeature));
             applianceQ = GetEntityQuery(typeof(CAppliance), typeof(CPosition));
-            Debug.Log("[parzisfriend] system initialised. F8 = start/stop bots, F1 = map, F9 = dump kitchen, F10 = training (compact / details / hidden).");
+            Debug.Log("[parzisfriend] system initialised. F8 = start/stop bots, F1 = map, F9 = dump kitchen, F10 = show/hide the learning panel.");
         }
 
         void RebuildNavigation()
@@ -114,8 +114,7 @@ namespace ChefBot
                 HandleControlKeys(kb);
                 if (kb.f9Key.wasPressedThisFrame) Dump.KitchenDump(EntityManager, ServiceHistoryDump());
                 if (kb.f10Key.wasPressedThisFrame)
-                    SetTrainingView(trainingView == TrainingView.Compact ? TrainingView.Details
-                        : trainingView == TrainingView.Details ? TrainingView.Hidden : TrainingView.Compact);
+                    SetTrainingView(trainingView == TrainingView.Hidden ? TrainingView.Visible : TrainingView.Hidden);
             }
 
             if (!enabled)
@@ -206,8 +205,9 @@ namespace ChefBot
                 // join the game: hold a button + instant join request
                 var s = InputState.Neutral;
                 // Join requires Grab until the player exists. Repeating Grab
-                // during setup can pick up the blueprint directly in front of spawn.
-                if (!liveAuto || bot == Entity.Null) s.GrabAction = ButtonState.Held;
+                // later picks up whatever stands in front of spawn: a blueprint, a mop bucket.
+                if (bot == Entity.Null) s.GrabAction = ButtonState.Held;
+                a.SettleFrames = 6;
                 s.Request = GameStateRequest.InstantJoin;
                 Send(s);
                 ResetServiceTask(a);
@@ -223,6 +223,9 @@ namespace ChefBot
                 Send(InputState.Neutral);
                 return;
             }
+
+            // Let go of the join button before anything can be read as an action.
+            if (a.SettleFrames > 0) { a.SettleFrames--; a.Body.Reset(); Send(InputState.Neutral); return; }
 
             Me = bot;
             TagAsBot(bot);
@@ -276,6 +279,7 @@ namespace ChefBot
             a.Body.Reset();
             if (historyDay && a.Role == BotRole.Server) ObserveDutyWait();
             if (!a.Brain.MoveNext()) a.Brain = null;
+            if (nav.TileCount > 0 && GiveWay(a, out var aside)) { a.Body.MoveWorld = aside; a.Body.Act = false; a.Body.Grab = false; }
             // Grab, interact and turn-to-face also set movement, outside the path follower.
             bool wanted = a.Body.MoveWorld.sqrMagnitude > 0 || a.Status == "Blocked by traffic";
             if (nav.TileCount > 0 && WedgeEscape(a, wanted, out var escape)) a.Body.MoveWorld = escape;

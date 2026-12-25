@@ -11,14 +11,14 @@ namespace ChefBot
         readonly TrainingNet training = new TrainingNet();
         readonly Dictionary<int, float> trainingDelays = new Dictionary<int, float>();
         bool trainingLoaded;
-        internal enum TrainingView { Hidden, Compact, Details }
+        internal enum TrainingView { Hidden, Visible }
         const string TrainingViewKey = "parzisfriend.trainingView";
         TrainingView trainingView = TrainingView.Hidden;
         internal TrainingView CurrentTrainingView => trainingView;
         void LoadTrainingView()
         {
             int value = PlayerPrefs.GetInt(TrainingViewKey, 0);
-            trainingView = value >= 0 && value <= (int)TrainingView.Details ? (TrainingView)value : TrainingView.Hidden;
+            trainingView = value > 0 ? TrainingView.Visible : TrainingView.Hidden;   // older versions also stored a side view
         }
         internal void SetTrainingView(TrainingView view)
         {
@@ -217,12 +217,10 @@ namespace ChefBot
         internal void DrawTraining(TrainingOverlay overlay)
         {
             if (!TrainingVisible || UnityEngine.Event.current.type != UnityEngine.EventType.Repaint) return;
-            overlay.Draw(HasTrainee(BotRole.Server) ? training : null, lastTrainingEvent, lastTrainingTime,
-                UiLanguage.Code == "tr", HasTrainee(BotRole.Cook) ? cookTraining : null, lastCookEvent,
-                lastCookTime, compact: trainingView == TrainingView.Compact, signal: mealSignal,
-                processNet: meatTraining, processEvent: meatEvent, processTime: meatEventAt, waiterRoute: waiterRoute, chefRoute: chefRoute, washer: HasTrainee(BotRole.Dishwasher) ? washPriority : null,
-                dishUpdates: dishPolicy.Updates, dishAction: dishDisplayAction, floorUpdates: cycleFloorUpdates,
-                floorAction: cycleFloorDisplayAction, floorReward: cycleFloorDisplayReward);
+            overlay.Draw(HasTrainee(BotRole.Server) ? training : null, lastTrainingEvent, lastTrainingTime, UiLanguage.Code == "tr",
+                HasTrainee(BotRole.Cook) ? cookTraining : null, lastCookEvent, lastCookTime, mealSignal,
+                meatTraining, meatEvent, meatEventAt, waiterRoute, chefRoute, HasTrainee(BotRole.Dishwasher) ? washPriority : null,
+                dishPolicy.Updates, dishDisplayAction, cycleFloorUpdates, cycleFloorDisplayAction, cycleFloorDisplayReward);
         }
     }
 }

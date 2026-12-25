@@ -69,10 +69,10 @@ namespace ChefBot
             if (MyHeld() != Entity.Null || !CookPickupAvailable(chosen, true))
                 return Enumerable.Empty<Appl>();
             if (chosen.IsProvider && chosen.Prov.ProvidedItem != 0
-                && chosen.Prov.ProvidedComponents.IsNonGroup && chosen.Prov.HasAvailableItems())
+                && chosen.Prov.ProvidedComponents.IsNonGroup && Stocked(chosen.Prov))
                 return Appls.Where(a => CookPickupAvailable(a) && a.IsProvider
                     && a.Prov.ProvidedItem == chosen.Prov.ProvidedItem
-                    && a.Prov.ProvidedComponents.IsNonGroup && a.Prov.HasAvailableItems()
+                    && a.Prov.ProvidedComponents.IsNonGroup && Stocked(a.Prov)
                     && a.Prov.DirectInsertionOnly == chosen.Prov.DirectInsertionOnly);
             var item = HeldBy(chosen.E);
             if (ItemId(item) == 0 || chosen.IsTable || chosen.IsBin || chosen.IsSink

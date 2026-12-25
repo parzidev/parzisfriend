@@ -57,23 +57,12 @@ namespace ChefBot
             R = BroccoliPolicy.Complete(ItemId(MyHeld()), FrozenComponents(MyHeld()));
         }
 
-        // Both an empty hand and a held meal receive a portion through Act.
+        // A plate takes one serving; the taking itself is the same for every dish.
         IEnumerable<int> PortionBroccoli(Entity source)
         {
             R = false;
-            if (HeldIdOf(source) != BroccoliPolicy.CookedPot
-                || agents.Any(a => a != cur && a.Reserved.Contains(source))) yield break;
-            var before = FrozenComponents(MyHeld());
-            if (before.Contains(BroccoliPolicy.Serving)) yield break;
-            bool added = Reserved.Add(source);
-            try
-            {
-                foreach (var step in Work(source,
-                    () => BroccoliPolicy.PortionMatches(before, FrozenComponents(MyHeld()))
-                        || HeldIdOf(source) != BroccoliPolicy.CookedPot, 5f)) yield return step;
-                R = BroccoliPolicy.PortionMatches(before, FrozenComponents(MyHeld()));
-            }
-            finally { if (added) Reserved.Remove(source); }
+            if (FrozenComponents(MyHeld()).Contains(BroccoliPolicy.Serving)) yield break;
+            foreach (var step in TakePortion(source, BroccoliPolicy.CookedPot, BroccoliPolicy.Serving)) yield return step;
         }
     }
 }

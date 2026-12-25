@@ -35,6 +35,7 @@ namespace ChefBot
         }
 
         const int TableRubbish = -1863985141, DisposableRubbish = -1931641307;
+        bool CanEmptyVessel() => WasteBin(false) != null;
         bool CanClearPlateRemains() => WasteBin(false) != null;
 
         // A dirty plate with scraps stays in the hand. Only its contents go in the bin.
@@ -50,14 +51,15 @@ namespace ChefBot
             }
         }
 
-        IEnumerable<int> DiscardHeld()
+        // vessel: what must stay in the hand once its leftovers are gone.
+        IEnumerable<int> DiscardHeld(int vessel = 0)
         {
             R = false;
             int id = ItemId(MyHeld());
             bool outside = WastePolicy.Bag(id);
             Snapshot();
             var bin = WasteBin(outside);
-            if (bin == null || !WastePolicy.CanDiscard(id, outside, BinHasRoom(bin))) yield break;
+            if (bin == null || (vessel == 0 ? !WastePolicy.CanDiscard(id, outside, BinHasRoom(bin)) : !BinHasRoom(bin))) yield break;
             string key = "bin:" + bin.E.Index;
             Claim(key);
             try
@@ -65,7 +67,7 @@ namespace ChefBot
                 foreach (var step in Go(bin.E)) yield return step;
                 if (!R || ItemId(MyHeld()) != id || !BinHasRoom(bin)) { R = false; yield break; }
                 foreach (var step in Grab(bin.E)) yield return step;
-                R = WastePolicy.Remains(id) ? ItemId(MyHeld()) == 1517992271 : MyHeld() == Entity.Null;
+                R = vessel != 0 ? ItemId(MyHeld()) == vessel : WastePolicy.Remains(id) ? ItemId(MyHeld()) == 1517992271 : MyHeld() == Entity.Null;
             }
             finally { Release(key); }
         }

@@ -9,7 +9,7 @@ using UnityEngine;
 
 namespace ChefBot
 {
-    public enum NK { Fetch, Pickup, Process, Compose, Split, Depleted, Frozen, Drain, Await }
+    public enum NK { Fetch, Pickup, Process, Compose, Split, Depleted, Frozen, Drain, Await, Empty }
 
     /// <summary>One node of a recipe tree: "how do I get item X".</summary>
     public class Node
@@ -54,6 +54,7 @@ namespace ChefBot
         struct Deriv { public Item Src; public int Process; public bool Bad; public bool Wrap; }
         Dictionary<int, List<Deriv>> madeBy;
         Dictionary<int, List<Item>> splitOf;
+        Dictionary<int, List<Item>> spentOf;      // empty vessel -> what is left in it once every portion is gone (pot -> used soup pot)
         Dictionary<int, List<Item>> depletedOf;   // item -> the bulk items that turn into it once their single portion is taken (corn -> husked corn)
         HashSet<int> dirtyIds;
         Dictionary<int, List<int>> wrapResults;
@@ -64,7 +65,7 @@ namespace ChefBot
             if (madeBy != null) return;
             madeBy = new Dictionary<int, List<Deriv>>();
             splitOf = new Dictionary<int, List<Item>>();
-            depletedOf = new Dictionary<int, List<Item>>();
+            depletedOf = new Dictionary<int, List<Item>>(); spentOf = new Dictionary<int, List<Item>>();
             dirtyIds = new HashSet<int>();
             wrapResults = new Dictionary<int, List<int>>();
             allItems = Data.Get<Item>().ToList();
@@ -82,6 +83,13 @@ namespace ChefBot
                             if (!wrapResults.TryGetValue(it.ID, out var wl)) wrapResults[it.ID] = wl = new List<int>();
                             wl.Add(p.Result.ID);
                         }
+                    }
+                if (it.SplitSubItem != null && it.SplitCount > 1 && it.SplitDepletedItems != null)
+                    foreach (var dep in it.SplitDepletedItems)
+                    {
+                        if (dep == null || dep.DisposesTo == null || dep.SplitSubItem != null || dep.DisposesTo.ID == dep.ID) continue;
+                        if (!spentOf.TryGetValue(dep.DisposesTo.ID, out var sl)) spentOf[dep.DisposesTo.ID] = sl = new List<Item>();
+                        if (!sl.Contains(dep)) sl.Add(dep);
                     }
                 if (it.SplitSubItem != null && it.SplitCount == 1 && it.SplitDepletedItems != null)
                     foreach (var dep in it.SplitDepletedItems)
@@ -145,12 +153,25 @@ namespace ChefBot
         /// <summary>Topping/extra ingredient ids that a stocked (loose) item must NOT contain, set per order.</summary>
         HashSet<int> banToppings = new HashSet<int>();
 
+        // The game's own check also calls an emptied stack available. Maximum 0 is a crate that never runs out.
+        static bool Stocked(CItemProvider p) => p.ProvidedItem != 0 && (p.Available > 0 || p.Maximum <= 0);
+
+        // Always the same contents, whoever made it: a pot of it that is still standing around serves any order.
+        bool SameEveryTime(Item it, int depth = 0)
+        {
+            if (it == null || depth > 8) return false;
+            if (!(it is ItemGroup g)) return true;
+            var sets = (g.DerivedSets ?? new List<ItemGroup.ItemSet>()).Where(s => !s.OrderingOnly).ToList();
+            if (sets.Count > 0) return sets.All(s => s.Min >= s.Items.Count && s.Items.All(m => SameEveryTime(m, depth + 1)));
+            return madeBy.TryGetValue(it.ID, out var made) && made.Any(d => !d.Bad) && made.Where(d => !d.Bad).All(d => d.Src.ID != it.ID && SameEveryTime(d.Src, depth + 1));
+        }
+
         bool LooseOk(Appl a)
         {
             if (a.HeldId == MushroomPolicy.RawBroth && !MushroomPolicy.Complete(a.HeldId, FrozenComponents(a.Held))) return false;
             if (a.HeldId == BroccoliPolicy.RawPot && !BroccoliPolicy.Complete(a.HeldId, FrozenComponents(a.Held))) return false;
             if (orderWanted != null && Data.TryGet<ItemGroup>(a.HeldId, out var stockedGroup)
-                && a.HeldId != -1293050650
+                && a.HeldId != -1293050650 && !(stockedGroup.SplitSubItem != null && stockedGroup.SplitCount > 1 && SameEveryTime(stockedGroup))
                 && a.HeldId != BroccoliPolicy.CookedPot && a.HeldId != MushroomPolicy.CookedPot
                 && ((stockedGroup.DerivedSets != null && stockedGroup.DerivedSets.Count > 0) || splitOf.ContainsKey(a.HeldId)
                     || madeBy.ContainsKey(a.HeldId))) return false;
@@ -181,10 +202,30 @@ namespace ChefBot
                 if (d < bd) { bd = d; best = a; }
                 if (cfg.Stash.Contains(cell) && d < bdm) { bdm = d; bestMarked = a; }
             }
+            if (parkedPlates.Count > 0) CounterMissed(list, bd);
             var pick = bestMarked ?? best;                          // counters you marked as STASH win
             return pick != null ? pick.E : Entity.Null;
         }
 
+        // A pot that is already on the hob is still such a piece: the rest of the work begins when it is done.
+        bool CooksUnattended(Node n) => n != null && (n.Kind == NK.Await || (n.Kind == NK.Process && IsAutoProcess(n.Child.Item, n.Process)) || CooksUnattended(n.Child) || n.Parts.Any(CooksUnattended));
+        // Broth belongs to the shared pots only while it becomes mushroom sauce; for a soup it is ordinary cooking.
+        static bool OwnScheduler(int item, bool sauce) => item == MeatDecision.Raw || MeatDecision.Steak(item)
+            || item == BroccoliPolicy.RawPot || item == BroccoliPolicy.CookedPot || (sauce && (item == MushroomPolicy.RawBroth || item == MushroomPolicy.CookedBroth))
+            || item == MushroomPolicy.RawSauce || item == MushroomPolicy.CookedPot || item == TacoPrep.Tray || item == -1293050650 || item == -908710218;
+        // An ingredient straight from its crate is nobody's job yet: meat for a soup is not a steak.
+        bool HasOwnScheduler(Node n, bool sauce) => n != null && ((n.Kind != NK.Fetch && OwnScheduler(n.Item, sauce)) || HasOwnScheduler(n.Child, sauce) || n.Parts.Any(p => HasOwnScheduler(p, sauce)));
+        // Food that is already cooking and gets something added before it cooks on. Read from the recipe, whatever the dish is.
+        // A portion cut from a bigger item needs the pot in the hand, so it is left to the usual way.
+        static List<Node> AddedToPot(Node node, out Node pot)
+        {
+            pot = null; var mix = node?.Child;
+            if (node == null || node.Kind != NK.Process || mix == null || mix.Kind != NK.Compose || mix.Parts.Count < 2) return null;
+            // The cooked food has to be the base itself. If it goes into another pot, that pot is what has to be carried.
+            if (mix.Parts[0].Kind != NK.Await) return null;
+            pot = mix.Parts[0]; var rest = mix.Parts.Skip(1).ToList();
+            return rest.All(p => p.Kind == NK.Fetch || p.Kind == NK.Pickup || p.Kind == NK.Process) ? rest : null;
+        }
         int FreeStashCount() { var oc = new HashSet<Vector2Int>(cfg.AllOutputCells); return Appls.Count(a => IsStash(a) && a.Held == Entity.Null && !ServerBuffet(a) && !IsReturnCounter(a) && !Reserved.Contains(a.E) && !oc.Contains(Nav.Cell(a.Pos)) && Reachable(a)); }
 
         /// <summary>Positions of the appliances a recipe node will walk to (for choosing where to work).</summary>

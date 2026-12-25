@@ -481,7 +481,7 @@ namespace ChefBot
             var hob = Appls.Where(a => HobFree(a) && HobSpeed(a) > 0 && HobSpeed(a) <= 1
                 && !a.IsConveyor && CookWalkSteps(a) >= 0).OrderBy(a => CookWalkSteps(a)).FirstOrDefault();
             var source = Appls.FirstOrDefault(a => a.IsProvider && a.Prov.ProvidedItem == MeatDecision.Raw
-                && a.Prov.HasAvailableItems() && Reachable(a) && CookWalkSteps(a) >= 0);
+                && Stocked(a.Prov) && Reachable(a) && CookWalkSteps(a) >= 0);
             if (hob == null || source == null) yield break;
             if (!ChooseRareReserve(orders.Count, spaces.Count, CookWalkSteps(hob), CookWalkSteps(source))) yield break;
             var spot = spaces.OrderBy(a => (a.Pos - hob.Pos).sqrMagnitude).First();
@@ -525,6 +525,13 @@ namespace ChefBot
             bool cookOnly = cur != null && cur.Role == BotRole.Cook;
             var prepList = BuildPrepList();
             bool automaticTacos = prepList.Any(e => e.MenuItem == TacoPrep.Individual);
+            if (cookOnly && !automaticTacos)
+            {
+                prepList = LongestFirst(prepList);
+                foreach (var step in StockInPieces(prepList)) yield return step;
+                if (R || MyHeld() != Entity.Null) yield break;
+                prepList = prepList.Where(e => !InPieces(e)).ToList();   // what is still cooking is fetched when it is done
+            }
             bool plainMenu = automaticTacos && !prepList.Any(e => e.MenuItem == TacoPrep.Individual
                 && e.Extras.Contains(TacoPrep.Cheese));
             var waitingTacos = automaticTacos ? TacoServiceOrders() : new List<Order>();
@@ -694,6 +701,7 @@ namespace ChefBot
                     Reserved.Clear();
                     if (outSpot != Entity.Null && !(autoTaco && FreeTacoCounter() == outSpot)) Reserved.Add(outSpot);
                     Status = $"Making {e.Name}" + (e.Extras.Count > 0 ? " with " + string.Join(", ", e.Extras.Select(RawName)) : "") + $" ({stock}/{e.Want} ready)";
+                    PrepStarted(e.MenuItem);
                     Log($"PREP {e.Name} (stock {stock}/{e.Want}, {e.Why})" + (e.Extras.Count > 0 ? " with " + string.Join(", ", e.Extras.Select(RawName)) : ""));
                     foreach (var _ in ExecHand(fresh, 1, stockPrep: true)) yield return 0;
                     if (R && autoTaco && MyHeld() == Entity.Null) { Reserved.Clear(); yield break; }

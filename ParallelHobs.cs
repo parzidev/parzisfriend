@@ -329,7 +329,7 @@ namespace ChefBot
             var pairs = HobReplan.PriorityPairs(selectedOrders.Select(o => o.Group.Index).ToList(),
                 selectedOrders.Select(MealVariant).ToList());
             var source = Appls.FirstOrDefault(a => a.IsProvider && a.Prov.ProvidedItem == MeatDecision.Raw
-                && a.Prov.HasAvailableItems() && !OnFire(a.E) && Reachable(a));
+                && Stocked(a.Prov) && !OnFire(a.E) && Reachable(a));
             if (source == null) yield break;
             var candidates = Appls.Where(a => HobFree(a) && HobSpeed(a) > 0).ToArray();
             var staging = Appls.Where(a => HobFree(a) && IsStash(a) && !a.IsTable && !a.IsProvider && !ServerBuffet(a)
@@ -607,7 +607,7 @@ namespace ChefBot
         {
             hobWideLast = "no raw source clean=0 recipe=0 timing=0 legal=0";
             var source = Appls.FirstOrDefault(a => a.IsProvider && a.Prov.ProvidedItem == MeatDecision.Raw
-                && a.Prov.HasAvailableItems() && !OnFire(a.E) && Reachable(a));
+                && Stocked(a.Prov) && !OnFire(a.E) && Reachable(a));
             if (source == null) return null;
             var hobs = Appls.Where(a => HobFree(a) && HobSpeed(a) > 0).OrderBy(a => HobSpeed(a)).ToArray();
             var buffers = Appls.Where(a => HobFree(a) && IsStash(a) && !a.IsTable && !a.IsProvider
@@ -1220,7 +1220,7 @@ namespace ChefBot
                         if (PlainHobOrder(b.Orders[0], b.Targets[0]))
                         {
                             var clean = Appls.Where(a => a.IsProvider && a.Prov.ProvidedItem == 793377380
-                                && a.Prov.HasAvailableItems() && LivePlateSource(a) && !OnFire(a.E) && Reachable(a) && !Reserved.Contains(a.E)).OrderBy(a => CookWalkSteps(a)).FirstOrDefault();
+                                && Stocked(a.Prov) && LivePlateSource(a) && !OnFire(a.E) && Reachable(a) && !Reserved.Contains(a.E)).OrderBy(a => CookWalkSteps(a)).FirstOrDefault();
                             var back = from;
                             trip += clean == null ? float.PositiveInfinity : HobLeg(ref back, clean) + HobLeg(ref back, b.Hobs[0]);
                         }
@@ -1332,7 +1332,7 @@ namespace ChefBot
         {
             var origin = from;
             var clean = Appls.Where(a => a.IsProvider && a.Prov.ProvidedItem == 793377380
-                && a.Prov.HasAvailableItems() && LivePlateSource(a) && !OnFire(a.E) && Reachable(a) && !Reserved.Contains(a.E))
+                && Stocked(a.Prov) && LivePlateSource(a) && !OnFire(a.E) && Reachable(a) && !Reserved.Contains(a.E))
                 .OrderBy(a => Vector3.Distance(origin, a.Pos)).FirstOrDefault();
             clean = BatchHobPlate(b, hob, from, clean);
             return clean == null ? float.PositiveInfinity : HobLeg(ref from, clean) + HobLeg(ref from, hob);

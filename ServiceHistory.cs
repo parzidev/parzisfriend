@@ -124,8 +124,9 @@ namespace ChefBot
             float elapsed = Math.Min(.25f, Math.Max(0f, Now - historyAt)); historyAt = Now;
             SampleHobs(elapsed);
             ObserveDemand();
+            ObservePrepOrder();
             ObserveOrderWindow(elapsed);
-            if (historyDay && enabled && !Time.IsPaused) ObserveDishwasherBatches(elapsed);
+            if (historyDay && enabled && !Time.IsPaused) { ObserveDishwasherBatches(elapsed); ObserveManners(elapsed); }
             if (historyDay)
                 foreach (var a in agents)
                 {
@@ -151,7 +152,7 @@ namespace ChefBot
             + PrepSequenceDump()
             + PlatingDump()
             + HobsDump()
-            + JobsDump() + WashDump() + ReserveDump()
+            + JobsDump() + WashDump() + ReserveDump() + MannersDump() + MethodsDump()
             + MachinesDump()
             + $"ORDER_WINDOW updates={orderWindow.Updates} last={windowLast}\n";
     }

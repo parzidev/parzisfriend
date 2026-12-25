@@ -32,12 +32,15 @@ namespace ChefBot
         // Estimates seed unseen choices only. Actual recovery/failure outcomes can
         // reverse them; they never grant a completion reward or force a station.
         internal static float StationPrior(bool batch, int loaded, int capacity, int reachableDirty,
-            int clean, int demand, float travelSeconds, float collectSeconds, float cycleSeconds)
+            int clean, int demand, float travelSeconds, float collectSeconds, float cycleSeconds, int incoming = 0)
         {
             bool urgent=clean==0 || clean<demand;
+            // Plates still in front of guests come back too. Without them a machine looks useless for every single
+            // plate and is never loaded at all.
+            int coming = urgent ? 0 : Math.Max(0, reachableDirty) + Math.Max(0, incoming);
             int count = batch
-                ? Math.Min(Math.Max(1, capacity), Math.Max(0, loaded) + 1 + (urgent ? 0 : Math.Max(0, reachableDirty)))
-                : 1 + (urgent ? 0 : Math.Min(3, Math.Max(0, reachableDirty)));
+                ? Math.Min(Math.Max(1, capacity), Math.Max(0, loaded) + 1 + coming)
+                : 1 + Math.Min(3, coming);
             int collections = batch ? Math.Max(0, count - loaded - 1) : count - 1;
             float first = travelSeconds + cycleSeconds;
             // Compare the same collection workload: a sink also requires trips for
@@ -48,6 +51,8 @@ namespace ChefBot
                 + (batch ? Math.Max(0, cycleSeconds - collectSeconds * count) / count : cycleSeconds);
             return .7f / (1 + Math.Max(0, urgent ? first : perPlate) / 4f);
         }
+        // A washed plate is worth the same wherever it was washed; what differs is how long it kept the worker busy.
+        internal static float WashReward(float handSeconds) => .8f - .05f * Math.Max(0, Math.Min(10, handSeconds));
         float Value(string key)
         {
             if (values.TryGetValue(key, out var value)) return value;
@@ -81,6 +86,9 @@ namespace ChefBot
                 Updates++; Dirty = true;
             }
         }
+        // This choice is judged by its own measured result alone, not by whatever happens to follow soonest.
+        internal void Withdraw(int agent, string state, string action)
+        { if (traces.TryGetValue(agent, out var list)) { string key = Key(state, action); list.RemoveAll(t => t.Key == key); } }
         internal static string[] FinishActions(bool canCollect)
             => canCollect ? new[] { "work", "defer" } : new[] { "work" };
         internal static string[] CycleActions(bool running, bool dishWork, bool mess)

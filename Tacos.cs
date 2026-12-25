@@ -722,7 +722,7 @@ namespace ChefBot
         {
             // Fetch from the dispenser only. Running machines and belts own their input.
             var source = Appls.FirstOrDefault(a => a.IsProvider && a.Prov.ProvidedItem == raw
-                && a.Prov.HasAvailableItems() && Reachable(a));
+                && Stocked(a.Prov) && Reachable(a));
             if (source == null || recipe.Child == null || recipe.Child.Item != raw)
             {
                 Log("TACO failed: no matching source for " + Dump.Name(recipe.Item));

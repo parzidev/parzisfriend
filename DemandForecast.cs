@@ -24,6 +24,13 @@ namespace ChefBot
             groups = groups * Memory + 1; guests = guests * Memory + list.Count;
             foreach (var v in list) counts[v] = (counts.TryGetValue(v, out float n) ? n : 0) + 1;
         }
+        // Chance that the next group orders this dish in any form. A dish nobody saw yet gets an even share of the menu.
+        internal double Chance(int item, int menuSize)
+        {
+            string head = item + ":"; double seen = counts.Where(p => p.Key.StartsWith(head, StringComparison.Ordinal)).Sum(p => p.Value);
+            double p1 = Math.Min(1, (seen + 1) / (guests + Math.Max(1, menuSize)));
+            return 1 - Math.Pow(1 - p1, Math.Max(1, Math.Round(GroupSize)));
+        }
         // Chance that the next group orders at least this many plates of one variant.
         internal double AtLeast(string variant, int wanted)
         {

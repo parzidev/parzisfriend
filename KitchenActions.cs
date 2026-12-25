@@ -24,7 +24,7 @@ namespace ChefBot
             foreach (var x in CookGo(comp.Provider)) yield return x;
             if (!R) yield break;
             var p = EntityManager.GetComponentData<CItemProvider>(comp.Provider);
-            if (!p.DirectInsertionOnly || p.ProvidedItem != comp.Item || !p.HasAvailableItems()) { R = false; yield break; }
+            if (!p.DirectInsertionOnly || p.ProvidedItem != comp.Item || !Stocked(p)) { R = false; yield break; }
             // TakeFromProvider permits direct insertion into the interactor's held item.
             // Grab's hand-change flag alone cannot prove that a merge was correct.
             foreach (var x in Grab(comp.Provider)) yield return x;
@@ -51,14 +51,24 @@ namespace ChefBot
             R = false;
             if (n.Item != -748726515 || n.Child == null || n.Child.Item != -1514413821) yield break;
             Snapshot();
-            var sink = Appls.Where(a => a.IsSink && a.Held == Entity.Null && !Reserved.Contains(a.E) && Reachable(a))
-                .OrderBy(CookPickupCost).FirstOrDefault();
-            if (sink == null) yield break;
+            // The sink is only needed for the last two seconds; it stays free for dishes while the pasta boils.
+            foreach (var x in ExecHand(n.Child, depth + 1)) yield return x;
+            if (!R || ItemId(MyHeld()) != -1514413821) { R = false; yield break; }
+            Appl sink = null; float waiting = Now;
+            while (true)
+            {
+                Snapshot();
+                sink = Appls.Where(a => a.IsSink && HeldBy(a.E) == Entity.Null && !Reserved.Contains(a.E) && Reachable(a))
+                    .OrderBy(CookPickupCost).FirstOrDefault();
+                if (sink != null || Now - waiting > 8f) break;
+                Status = "Waiting for the sink"; body.MoveWorld = UnityEngine.Vector2.zero;
+                foreach (var x in Pause(.1f)) yield return x;
+            }
+            SinkWaited(Now - waiting);
+            if (sink == null) { R = false; yield break; }
             Reserved.Add(sink.E);
             try
             {
-                foreach (var x in ExecHand(n.Child, depth + 1)) yield return x;
-                if (!R || ItemId(MyHeld()) != -1514413821) { R = false; yield break; }
                 if (HeldBy(sink.E) != Entity.Null) { R = false; yield break; }
                 // Act uses the sink disposal operation while retaining the drained pot.
                 foreach (var x in Work(sink.E, () => ItemId(MyHeld()) == n.Item, 2f)) yield return x;

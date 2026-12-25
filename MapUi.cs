@@ -286,14 +286,12 @@ namespace ChefBot
             {
                 GUI.Label(new Rect(0, a, cw, 24), UiText.T("Eğitim paneli") + "  F10", left);
                 a += 27;
-                float third = cw / 3f;
+                float half = cw / 2f;
                 var mode = sys.CurrentTrainingView;
-                if (Button(new Rect(0, a, third - 3, 28), UiText.T("Gizli"), mode == ChefBotSystem.TrainingView.Hidden))
+                if (Button(new Rect(0, a, half - 3, 28), UiText.T("Görünür"), mode == ChefBotSystem.TrainingView.Visible))
+                    sys.SetTrainingView(ChefBotSystem.TrainingView.Visible);
+                if (Button(new Rect(half, a, half - 3, 28), UiText.T("Gizli"), mode == ChefBotSystem.TrainingView.Hidden))
                     sys.SetTrainingView(ChefBotSystem.TrainingView.Hidden);
-                if (Button(new Rect(third, a, third - 3, 28), UiText.T("Özet"), mode == ChefBotSystem.TrainingView.Compact))
-                    sys.SetTrainingView(ChefBotSystem.TrainingView.Compact);
-                if (Button(new Rect(2 * third, a, third - 3, 28), UiText.T("Detaylı"), mode == ChefBotSystem.TrainingView.Details))
-                    sys.SetTrainingView(ChefBotSystem.TrainingView.Details);
                 a += 44;
                 for (int i = 0; i < sys.Agents.Count; i++)
                 {

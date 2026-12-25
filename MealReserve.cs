@@ -99,6 +99,7 @@ namespace ChefBot
                 if (a.HasHolder && !a.IsProvider && ItemId(HeldBy(a.E)) == order.ItemId && Reserved.Add(a.E)) hidden.Add(a.E);
             try { root = PlanOrder(order); } finally { foreach (var e in hidden) Reserved.Remove(e); }
             if (root == null) { cookRetryAfter[claim] = Now + 20f; yield break; }
+            float standingBy = 0; JobHands(root, ref standingBy); if (standingBy > IdleWait) yield break;   // its pot is still cooking
             if (Closure(root).Contains(PlateItem) && Appls.Where(a => a.IsProvider && a.Prov.ProvidedItem == PlateItem).Sum(a => LiveProviderCount(a.E)) < 4) yield break;
             var pass = free.OrderBy(a => (a.Pos - MyPos).sqrMagnitude).First();
             Claim(claim); Claim(automatic); Claim(MealStockClaim(pass.E)); Reserved.Add(pass.E);

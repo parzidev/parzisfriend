@@ -15,15 +15,16 @@ namespace ChefBot
     {
         sealed class AheadJob
         {
-            internal int Owner, Source, Target;
+            internal int Owner, Source, Target, Stock;   // Stock = item this was started for without an order
             internal Entity Holder;
             internal Node Made;             // how it was built, to tell two fillings apart
             internal float Started, Cook, Burn;
             internal bool Oven, Parked;
+            internal string Risk; internal float RiskAt;   // left on the hob on purpose
             internal float Left(float now) => Parked ? 0 : Math.Max(0, Started + Cook - now);
             internal float BurnsIn(float now) => Parked || Burn <= 0 ? 0 : Math.Max(.1f, Started + Cook + Burn - now);
         }
-        sealed class LiveJob { internal JobOption View; internal int Order = -1; internal Node Start; internal Appl Station; internal AheadJob Rescue; }
+        sealed class LiveJob { internal JobOption View; internal int Order = -1; internal Node Start, Root; internal Appl Station; internal AheadJob Rescue; }
         readonly List<AheadJob> aheadJobs = new List<AheadJob>();
         readonly Dictionary<Entity, Vector2> jobPatience = new Dictionary<Entity, Vector2>();   // last share, share per second
         readonly Dictionary<Entity, float> jobPatienceAt = new Dictionary<Entity, float>();
@@ -41,7 +42,7 @@ namespace ChefBot
                 int id = EntityManager.Exists(job.Holder) ? HeldIdOf(job.Holder) : 0;
                 bool stage = id == job.Target || id == job.Source || (!job.Parked && AheadStage(job.Source, job.Target, id));
                 if (stage && !OnFire(job.Holder)) continue;
-                if (id != 0) { jobBurned++; JobReward(job.Owner, -.4f); Log("JOB lost " + Dump.Name(job.Target) + " now " + Dump.Name(id)); }
+                if (id != 0) { jobBurned++; JobReward(job.Owner, -.4f); Log("JOB lost " + Dump.Name(job.Target) + " now " + Dump.Name(id)); if (job.Risk != null) { Methods().Observe(job.Risk, "go", Now - job.RiskAt + job.Cook, false); job.Risk = null; } }
                 DropAhead(job);
             }
         }
@@ -87,11 +88,14 @@ namespace ChefBot
             if (job == null || job.Target != n.Item || MyHeld() != Entity.Null) yield break;
             foreach (var step in CookGo(job.Holder)) yield return step;
             if (!R) yield break;
+            float beside = Now, paused = pausedTotal;
             foreach (var step in WaitFor(() => HeldIdOf(job.Holder) == job.Target || !aheadJobs.Contains(job) || OnFire(job.Holder), job.Left(Now) + 15f))
             { TrackAhead(); yield return step; }
+            AddStanding(Now - beside - (pausedTotal - paused));
             if (HeldIdOf(job.Holder) != job.Target) { R = false; yield break; }
             if (job.Oven) foreach (var step in StopOven(job.Holder)) yield return step;
             foreach (var step in TakeFrom(job.Holder, job.Target)) yield return step;
+            if (R && job.Risk != null) { Methods().Observe(job.Risk, "go", 0, true); job.Risk = null; }
             if (R) DropAhead(job);
         }
         // An oven only gives food back while it is switched off.
@@ -120,6 +124,20 @@ namespace ChefBot
                 foreach (var p in a.Def.Processes) if (p.Process != null && p.Process.ID == process && p.Speed > 0) return p.Speed;
             return 1;
         }
+        // Hand work before this plan comes back to what stands on that hob.
+        bool BackAt(Node n, Entity holder, out float seconds)
+        {
+            seconds = 0; if (n == null) return false; float unused = 0;
+            if (n.Kind == NK.Await && n.Holder == holder) { seconds = JobWalk; return true; }
+            if (n.Child != null && BackAt(n.Child, holder, out seconds)) return true;
+            float before = 0;
+            foreach (var p in n.Parts)
+            {
+                if (BackAt(p, holder, out float at)) { seconds = before + at; return true; }
+                before += JobHands(p, ref unused) + JobWalk;
+            }
+            return false;
+        }
         float JobHands(Node n, ref float wait)
         {
             if (n == null) return 0;
@@ -127,6 +145,7 @@ namespace ChefBot
             switch (n.Kind)
             {
                 case NK.Fetch: case NK.Pickup: return JobWalk;
+                case NK.Empty: return JobHands(n.Child, ref wait) + 2 * JobWalk;   // to the bin and back
                 case NK.Await: { var job = AheadAt(n.Holder); if (job != null) wait = Math.Max(wait, job.Left(Now)); return JobWalk; }
                 case NK.Process:
                 {
@@ -142,18 +161,16 @@ namespace ChefBot
                     return s + Math.Max(0, n.Parts.Count - 1) * JobWalk;
             }
         }
-        static bool Waits(Node n) => n != null && (n.Kind == NK.Await || Waits(n.Child) || n.Parts.Any(Waits));
-        static bool OwnScheduler(int item) => item == MeatDecision.Raw || MeatDecision.Steak(item)
-            || item == BroccoliPolicy.RawPot || item == BroccoliPolicy.CookedPot || item == MushroomPolicy.RawBroth || item == MushroomPolicy.CookedBroth
-            || item == MushroomPolicy.RawSauce || item == MushroomPolicy.CookedPot || item == TacoPrep.Tray || item == -1293050650 || item == -908710218;
+        bool Waits(Node n) => n != null && ((n.Kind == NK.Await && (AheadAt(n.Holder)?.Left(Now) ?? 0) > 3f) || Waits(n.Child) || n.Parts.Any(Waits));
         // The deepest unattended step whose ingredients can be finished right now.
-        IEnumerable<Node> StartNodes(Node n)
+        IEnumerable<Node> StartNodes(Node n) => StartNodes(n, n != null && Closure(n).Contains(MushroomPolicy.CookedPot));
+        IEnumerable<Node> StartNodes(Node n, bool sauce)
         {
             if (n == null) yield break;
             bool inner = false;
             foreach (var child in n.Parts.Concat(n.Child == null ? new Node[0] : new[] { n.Child }))
-                foreach (var found in StartNodes(child)) { inner = true; yield return found; }
-            if (inner || n.Kind != NK.Process || Waits(n.Child) || OwnScheduler(n.Item) || OwnScheduler(n.Child.Item)) yield break;
+                foreach (var found in StartNodes(child, sauce)) { inner = true; yield return found; }
+            if (inner || n.Kind != NK.Process || Waits(n.Child) || OwnScheduler(n.Item, sauce) || OwnScheduler(n.Child.Item, sauce)) yield break;
             if (IsAutoProcess(n.Child.Item, n.Process)) yield return n;
         }
 
@@ -177,10 +194,10 @@ namespace ChefBot
         }
 
         // R = a job was started or saved. Otherwise first is the order to plate next, or -1 to keep the usual sequence.
-        int jobFirst = -1;
+        int jobFirst = -1; Dictionary<int, Entity> jobPlates;
         IEnumerable<int> CookAhead(List<Order> orders, Dictionary<int, Entity> allocated)
         {
-            R = false; jobFirst = -1;
+            R = false; jobFirst = -1; jobPlates = allocated;
             if (cur == null || cur.Role != BotRole.Cook || MyHeld() != Entity.Null || orders.Count == 0) yield break;
             TrackAhead();
             var mine = aheadJobs.Where(j => j.Owner == cur.Index).ToList();
@@ -191,40 +208,136 @@ namespace ChefBot
             try { jobs = JobOptions(orders, allocated, mine, out kitchen); }
             finally { foreach (var holder in kept) Reserved.Remove(holder); }
             // With nothing to start or save, the existing service order is already the whole decision.
-            if (!jobs.Any(j => j.View.Kind != JobKind.Finish)) { if (mine.Count > 0 && jobs.Count > 0) jobFirst = jobs[JobPolicy.Rule(jobs.Select(j => j.View).ToList())].Order; yield break; }
+            if (!jobs.Any(j => j.View.Kind != JobKind.Finish))
+            {
+                if (jobs.Count == 0) yield break;
+                var next = jobs[JobPolicy.Rule(jobs.Select(j => j.View).ToList())];
+                if (mine.Count > 0) jobFirst = next.Order;
+                foreach (var step in FillWait(jobs, next)) yield return step;
+                yield break;
+            }
             var job = jobs[DecideJob(jobs, kitchen)];
-            if (job.View.Kind == JobKind.Finish) { jobFirst = job.Order; yield break; }
-            float began = Now;
+            float back = 0; var hot = mine.FirstOrDefault(j => !j.Parked && j.Burn > 0 && job.Root != null && BackAt(job.Root, j.Holder, out back));
+            if (hot != null)
+            {
+                string context = WayRules.HotContext(hot.BurnsIn(Now), back), way = WayRules.HotWays[Methods().Choose(context, WayRules.HotWays, WayRules.HotGuess(hot.BurnsIn(Now), back), .5)];
+                Log("HOT " + Dump.Name(hot.Target) + " burns in " + hot.BurnsIn(Now).ToString("F0") + "s, back in " + back.ToString("F0") + "s: " + way + " " + string.Join("; ", Methods().Lines(context)));
+                if (way == "off")
+                {
+                    Reserved.Clear(); float from = Now, paused = pausedTotal;
+                    foreach (var step in ParkAhead(hot)) yield return step;
+                    // It has to be picked up again later.
+                    Methods().Observe(context, way, Now - from - (pausedTotal - paused) + JobWalk, hot.Parked); SaveMethods();
+                    R = true; yield break;
+                }
+                hot.Risk = context; hot.RiskAt = Now;
+            }
+            if (job.View.Kind == JobKind.Finish)
+            {
+                jobFirst = job.Order;
+                // Its own cooking has not begun: that comes before any other work, and nobody has to watch it.
+                var begin = job.View.Wait > IdleWait ? jobs.FirstOrDefault(j => j.View.Kind == JobKind.Start && j.Order == job.Order) : null;
+                if (begin != null)
+                {
+                    Reserved.Clear();
+                    foreach (var step in StartAhead(begin.Start, begin.Station, begin.View.Hands, 0)) yield return step;
+                    R = true; yield break;
+                }
+                foreach (var step in FillWait(jobs, job)) yield return step;
+                yield break;
+            }
             Reserved.Clear();
             if (job.View.Kind == JobKind.Rescue)
             {
                 foreach (var step in ParkAhead(job.Rescue)) yield return step;
                 R = true; yield break;
             }
-            var station = job.Station; var node = job.Start; var source = node.Child.Item;
+            foreach (var step in StartAhead(job.Start, job.Station, job.View.Hands, 0)) yield return step;
+            // Whatever is still in hand is put away by the main loop.
+            R = true;
+        }
+        // Prepare the ingredients, put them on and walk away.
+        IEnumerable<int> StartAhead(Node node, Appl station, float hands, int stock)
+        {
+            float began = Now; var source = node.Child.Item;
+            var pot = PotToFill(node, out var extras);
+            // Pour into the pot on the hob, or lift the pot and carry it to the ingredient: the measured time decides.
+            string mixing = pot == null ? null : "pot:" + source; bool fill = false; float leftPaused = pausedTotal;
+            if (pot != null)
+            {
+                var guess = new double[] { 3 * JobWalk, 3 * JobWalk };   // no opinion before both were timed
+                fill = Methods().ChooseMeasured(mixing, PotWays, guess) == 0;
+                if (fill) station = AppOf(pot.Holder) ?? station;
+            }
             Reserved.Add(station.E);
             { var pickups = new HashSet<Entity>(); CollectPickups(node, pickups); foreach (var e in pickups) Reserved.Add(e); }
             Status = "Starting " + Dump.Name(node.Item);
-            foreach (var step in ExecHand(node.Child, 1)) yield return step;
-            if (R && ItemId(MyHeld()) == source && HeldBy(station.E) == Entity.Null)
+            bool filled = false;
+            if (fill) { foreach (var step in FillPot(pot, extras, source, node.Item)) yield return step; filled = R; }
+            else foreach (var step in ExecHand(node.Child, 1)) yield return step;
+            if (filled || (R && ItemId(MyHeld()) == source && HeldBy(station.E) == Entity.Null))
             {
-                foreach (var step in PutOn(station.E)) yield return step;
+                if (!filled) foreach (var step in PutOn(station.E)) yield return step;
+                if (mixing != null) { PotTimed(mixing, fill, Now - began - (pausedTotal - leftPaused), R); mixing = null; }
                 if (R && station.NeedsActivation)
                     foreach (var step in Work(station.E, () => !EntityManager.HasComponent<CIsInactive>(station.E), 1.5f)) yield return step;
                 if (R)
                 {
                     float speed = StationSpeed(station, node.Process);
-                    var added = new AheadJob { Owner = cur.Index, Source = source, Target = node.Item, Holder = station.E, Made = node, Oven = station.NeedsActivation,
+                    var added = new AheadJob { Owner = cur.Index, Source = source, Target = node.Item, Stock = stock, Holder = station.E, Made = node, Oven = station.NeedsActivation,
                         Started = Now, Cook = ProcessTime(source, node.Process, false, node.Item) / speed, Burn = ProcessTime(node.Item, node.Process, true) / speed };
                     aheadJobs.Add(added); Claim(MealStockClaim(station.E)); jobStarted++;
-                    if (job.View.Hands > 1) jobPace = Math.Max(.5f, Math.Min(3f, jobPace * (1 + .2f * (Math.Min(4, (Now - began) / job.View.Hands) - 1))));
+                    if (hands > 1) jobPace = Math.Max(.5f, Math.Min(3f, jobPace * (1 + .2f * (Math.Min(4, (Now - began) / hands) - 1))));
                     Log("JOB started " + Dump.Name(node.Item) + " on " + station.Name + " cook=" + added.Cook.ToString("F1") + " burn=" + added.Burn.ToString("F1") + " pace=" + jobPace.ToString("F2"));
                 }
             }
-            if (!aheadJobs.Any(j => j.Holder == station.E)) { jobRetry[node.Item] = Now + 8f; Log("JOB could not start " + Dump.Name(node.Item)); }
+            if (mixing != null) PotTimed(mixing, fill, Now - began - (pausedTotal - leftPaused), false);
+            if (!aheadJobs.Any(j => j.Holder == station.E && j.Target == node.Item)) { jobRetry[node.Item] = Now + 8f; Log("JOB could not start " + Dump.Name(node.Item)); }
             Reserved.Clear();
-            // Whatever is still in hand is put away by the main loop.
             R = true;
+        }
+        // The last ingredient goes straight into the pot on the hob: no lifting, no carrying it to the crate and back.
+        static readonly string[] PotWays = { "fill", "carry" };
+        void PotTimed(string context, bool fill, float seconds, bool ok)
+        {
+            Methods().Observe(context, PotWays[fill ? 0 : 1], seconds, ok); SaveMethods();
+            Log("POT " + PotWays[fill ? 0 : 1] + " seconds=" + seconds.ToString("F1") + " ok=" + ok + " " + string.Join("; ", Methods().Lines(context)));
+        }
+        AheadJob PotToFill(Node node, out List<Node> extras)
+        {
+            extras = AddedToPot(node, out var pot);
+            if (extras == null || extras.Any(DirectIngredient)) return null;
+            var job = AheadAt(pot.Holder);
+            return job != null && job.Owner == cur.Index && !job.Parked && !job.Oven && job.Made != null && job.Made.Process == node.Process ? job : null;
+        }
+        IEnumerable<int> FillPot(AheadJob pot, List<Node> extras, int mixed, int cooked)
+        {
+            for (int i = 0; i < extras.Count; i++)
+            {
+                bool first = i == 0, last = i == extras.Count - 1; int before = HeldIdOf(pot.Holder);
+                foreach (var step in ExecHand(extras[i], 1)) yield return step;
+                if (!R || ItemId(MyHeld()) != extras[i].Item) { R = false; break; }
+                foreach (var step in CookGo(pot.Holder)) yield return step;
+                if (!R) break;
+                if (first)
+                {
+                    float beside = Now, paused = pausedTotal;
+                    foreach (var step in WaitFor(() => HeldIdOf(pot.Holder) == pot.Target || !aheadJobs.Contains(pot) || OnFire(pot.Holder), pot.Left(Now) + 5f)) { TrackAhead(); yield return step; }
+                    AddStanding(Now - beside - (pausedTotal - paused));
+                    if (HeldIdOf(pot.Holder) != pot.Target) { R = false; yield break; }
+                    before = pot.Target;
+                    aheadJobs.Remove(pot);   // the pot changes under our hands; nobody may count that as lost food
+                }
+                foreach (var step in Grab(pot.Holder)) yield return step;
+                int now = HeldIdOf(pot.Holder);
+                R = MyHeld() == Entity.Null && now != 0 && (!last || now == mixed || now == cooked);
+                Log("JOB filled " + Dump.Name(before) + " with " + Dump.Name(extras[i].Item) + " -> " + Dump.Name(now) + " ok=" + R);
+                if (!R) break;
+            }
+            if (R || aheadJobs.Contains(pot)) yield break;
+            // Not finished: an unchanged pot stays our job, anything else is free for the planner to use.
+            if (HeldIdOf(pot.Holder) == pot.Target) aheadJobs.Add(pot); else Release(MealStockClaim(pot.Holder));
+            R = false;
         }
         IEnumerable<int> ParkAhead(AheadJob job)
         {
@@ -258,19 +371,19 @@ namespace ChefBot
                 float wait = 0, hands = JobHands(root, ref wait) + JobWalk;
                 var view = new JobOption { Kind = JobKind.Finish, Hands = hands + wait, Wait = wait, Patience = seconds[o.Group].x, PatienceShare = seconds[o.Group].y,
                     Missing = missing[o.Group], Useful = 1, Urgent = seconds[o.Group].x <= soonest };
-                jobs.Add(new LiveJob { View = view, Order = i });
+                jobs.Add(new LiveJob { View = view, Order = i, Root = root });
                 foreach (var node in StartNodes(root))
                 {
                     int same = open.Count(k => orders[k].ItemId == o.ItemId), cooking = aheadJobs.Count(j => j.Target == node.Item);
                     int portions = Data.TryGet<Item>(node.Item, out var made) && made.SplitCount > 0 ? Math.Min(8, made.SplitCount) : 1;
                     if (cooking * portions >= same || (jobRetry.TryGetValue(node.Item, out float again) && Now < again) || !starts.Add(node.Item)) continue;
-                    var station = FindWorkstation(node.Child.Item, node.Process, out bool auto, requireFree: true, requireAutomatic: true);
-                    if (station == null || !auto || station.IsProvider) continue;
+                    var station = StartStation(node);
+                    if (station == null) continue;
                     float unused = 0, speed = StationSpeed(station, node.Process); var start = view;
                     start.Kind = JobKind.Start; start.Hands = JobHands(node.Child, ref unused) + JobWalk; start.Wait = 0;
                     start.Cook = ProcessTime(node.Child.Item, node.Process, false, node.Item) / speed; start.Burn = ProcessTime(node.Item, node.Process, true) / speed;
                     start.Useful = Math.Min(portions, same - cooking * portions);
-                    jobs.Add(new LiveJob { View = start, Order = i, Start = node, Station = station });
+                    jobs.Add(new LiveJob { View = start, Order = i, Start = node, Root = node.Child, Station = station });
                 }
             }
             foreach (var job in mine.Where(j => !j.Parked && j.Burn > 0 && j.Left(Now) <= 0))

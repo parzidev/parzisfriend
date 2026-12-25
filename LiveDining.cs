@@ -101,11 +101,7 @@ namespace ChefBot
             finally { Release(key); }
         }
 
-        int DiningMessCount()
-        {
-            using (var q = EntityManager.CreateEntityQuery(typeof(CMess), typeof(CPosition)))
-                return q.CalculateEntityCount();
-        }
+        int DiningMessCount() { LookAtFloor(); return dirtCells.Values.Count(water => !water); }
         readonly Dictionary<int, CleaningOutcome> cleaningOutcomes = new Dictionary<int, CleaningOutcome>();
         readonly CleaningChoiceMemory cleaningChoices = new CleaningChoiceMemory();
         IEnumerable<int> LiveDiningClean(bool[] chosen)
@@ -118,18 +114,20 @@ namespace ChefBot
             try { mess = FindMess(true); }
             finally { dishwasherFloorTrips.Remove(cur.Index); }
             int mask = (tables.Count > 0 ? 1 : 0) | (mess != Entity.Null && !PlatesUrgent() ? 2 : 0) | (DishWorkReady() ? 4 : 0);
+            // A mess that just could not be reached is left alone for a while, not circled around the cook.
+            if (mask == 2 && cleaningChoices.Failed(cur.Index, 1, liveServiceClock)) yield break;
             if (mask == 0) yield break;
             var ids = CleanIds();
             int ready = Appls.Sum(a => (a.IsProvider && !BulkWasher(a) && ids.Contains(a.Prov.ProvidedItem) ? Math.Max(0, a.Prov.Available) : 0)
                 + (!a.IsTable && ids.Contains(a.HeldId) ? 1 : 0));
             int total = ready + DirtyPlateCount();
-            var state = new[] { DiningUnit(waitingAtDoor, 4), DiningUnit(DiningMessCount(), 6),
+            var state = new[] { DiningUnit(waitingAtDoor, 4), DiningUnit(DiningMessCount() + 2 * MessWorth(mess), 6),
                 DiningUnit(DirtyPlateCount(), 12), DiningUnit(ready, Math.Max(1, total)), tables.Count > 0 ? 1f : 0f,
                 DiningUnit(ServerOpenGroups().Sum(DiningRemaining), 8) };
             int choiceMask = cleaningChoices.Available(cur.Index, mask, liveServiceClock);
             int action = LiveChoose(4, state, choiceMask);
             chosen[0] = true;
-            var outcome = new CleaningOutcome();
+            var outcome = new CleaningOutcome { Worth = MessWorth(mess) };
             int owner = cur.Index;
             cleaningOutcomes[owner] = outcome;
             float observed = liveServiceClock;
@@ -143,7 +141,7 @@ namespace ChefBot
                 foreach (var step in work)
                 {
                     outcome.Executed |= body.Grab || body.Act || body.MoveWorld.sqrMagnitude > .0001f;
-                    if (action == 1 && EntityManager.Exists(mess))
+                    if (action == 1 && !MessGone(mess))
                         floorContact |= (HoldsMop() && Nav.Cell(MyPos) == Nav.Cell(PosOf(mess)))
                             || (body.Act && AttemptTarget() == mess);
                     outcome.Tick(liveServiceClock - observed, waitingAtDoor,
@@ -152,10 +150,12 @@ namespace ChefBot
                     yield return step;
                 }
                 outcome.Tick(liveServiceClock - observed, waitingAtDoor, Appls.Count(a => a.IsTable && LiveDishSource(a.E)));
-                outcome.Cleaned = action == 1 && floorContact && !EntityManager.Exists(mess);
+                outcome.Cleaned = action == 1 && floorContact && MessGone(mess);
                 cleaningChoices.Observe(owner, action, outcome, liveServiceClock);
                 if (outcome.Executed) LiveLocalCredit(4, state, action, outcome.Reward);
                 else liveMasks.Remove(state);
+                if (action == 1 && outcome.Executed)
+                { cycleFloorUpdates++; if (outcome.Cleaned) cycleFloorCleaned++; cycleFloorDisplayAction = "floor"; cycleFloorDisplayReward = outcome.Reward; }
                 Log("CLEAN outcome action=" + action + " mask=" + mask + " choiceMask=" + choiceMask + " tables=" + tables.Count + " queue=" + state[0] * 4 + " collected=" + outcome.Collected + " freed=" + outcome.Freed + " washed=" + outcome.Washed
                     + " started=" + outcome.Started + " floor=" + outcome.Cleaned + " reward=" + outcome.Reward);
             }
@@ -165,7 +165,21 @@ namespace ChefBot
         {
             string key = "mess:" + mess.Index;
             Claim(key); dishwasherFloorTrips.Add(cur.Index);
-            try { foreach (var step in DoMop(mess)) yield return step; }
+            try
+            {
+                foreach (var step in DoMop(mess)) yield return step;
+                bool first = R;
+                // With the mop in hand the next spot is cheap; dishes still come first.
+                for (int more = 0; first && more < 5 && HoldsMop() && !PlatesUrgent(); more++)
+                {
+                    Snapshot(); if (DishWorkReady()) break;
+                    var next = FindMess(true); if (next == Entity.Null) break;
+                    string other = "mess:" + next.Index; Claim(other);
+                    try { foreach (var step in DoMop(next)) yield return step; } finally { Release(other); }
+                    if (!R) break;
+                }
+                R = first;
+            }
             finally { Release(key); dishwasherFloorTrips.Remove(cur.Index); }
         }
     }
