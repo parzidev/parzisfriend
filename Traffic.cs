@@ -17,6 +17,39 @@ namespace ChefBot
             return d.x * d.x + d.z * d.z;
         }
 
+        // Seated guests never move. A bot that wants to go somewhere but has not left its spot
+        // beside one for three seconds pushes out to the clearest neighbouring tile.
+        sealed class Wedge { public Vector3 At; public float Since, Until; public Vector3 Goal; }
+        readonly Dictionary<int, Wedge> wedges = new Dictionary<int, Wedge>();
+        bool WedgeEscape(BotAgent a, bool wanted, out Vector2 move)
+        {
+            move = Vector2.zero;
+            var me = MyPos;
+            if (!wedges.TryGetValue(a.Index, out var w)) wedges[a.Index] = w = new Wedge { At = me, Since = Now };
+            if (Now >= w.Until)
+            {
+                bool beside = walkingCustomers.Any(p => FlatDistance(p, me) < 1.21f);
+                if (!wanted || !beside || FlatDistance(me, w.At) > .09f) { if (!wanted && beside && FlatDistance(me, w.At) <= .09f) return false; w.At = me; w.Since = Now; return false; }
+                if (Now - w.Since < 3f) return false;
+                var here = Nav.Cell(me);
+                var options = new[] { here, here + Vector2Int.up, here + Vector2Int.down, here + Vector2Int.left, here + Vector2Int.right }
+                    .Where(c => (c == here && FlatDistance(Nav.Center(c), me) > .04f) || (c != here && nav.CanStep(here, c) && !nav.IsOutside(Nav.Center(c)) && !occupiedSeats.Contains(c)))
+                    .Select(Nav.Center).ToList();
+                w.Since = Now;
+                if (options.Count == 0) return false;
+                // Never the same way out twice in a row: the first one may be blocked by a chair.
+                var last = w.Goal;
+                w.Goal = options.OrderBy(p => FlatDistance(p, last) < .01f && options.Count > 1)
+                    .ThenByDescending(p => walkingCustomers.Min(c => FlatDistance(c, p))).First();
+                w.Until = Now + .7f;
+                Log("TRAFFIC wedged at " + me.ToString("F1") + " leaving to " + Nav.Cell(w.Goal));
+            }
+            var d = new Vector2(w.Goal.x - me.x, w.Goal.z - me.z);
+            if (d.magnitude < .15f) { w.Until = 0; w.At = me; w.Since = Now; return false; }
+            move = d.normalized;
+            return true;
+        }
+
         bool IsChairCell(Vector2Int c)
         {
             var e = TileManager.GetOccupant(Nav.Center(c));

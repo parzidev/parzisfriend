@@ -4,9 +4,11 @@
 
 [Steam Atölyesi](https://steamcommunity.com/sharedfiles/filedetails/?id=3857596999) · [Son sürüm](https://github.com/parzidev/parzisfriend/releases/latest) · [Issues](https://github.com/parzidev/parzisfriend/issues)
 
-## Deneysel model
+## Yerel öğrenme
 
-[Biftekçi · 13. gün modelini indir ve kur](models/steak-day13/README.md) · [14 gerçek oyun denemesi](models/steak-day13/trials.tsv)
+Bu kaynak sürümünde başlangıç modelleri DLL içindedir. Oyunu kuran bilgisayar her restoranın ağırlıklarını `ChefBot/learning` altında ayrı tutar. PPO, sonuçlanan servislerde doğrulanmış kararlardan öğrenir. Öğrenme için sunucu veya ayrı model indirmesi gerekmez.
+
+[Biftekçi deneyleri](models/steak-day13/trials.tsv) · [20 sentetik menüde model seçimi](models/workshop/selection.csv) · [Bağımsız simülasyon sonuçları](models/workshop/independent.csv)
 
 ## Yardıma ihtiyacım var
 
@@ -96,6 +98,7 @@ Simülasyonlarda tepsi dönüşü, stok kontrolü, büfe bekleme süresi, temizl
 - [ ] Kalabalık masalarda tahmin edilen ve istenen porsiyonları karşılaştırmak.
 - [ ] Dar salonlarda müşteri geçişini ve tepsi iadesini birden fazla botla denemek.
 - [ ] CrossOver açılışlarını ve arka arkaya oynanan günleri takip etmek.
+- [x] Biftekçi, 3. yuvanın kopyası: 10. ve 11. gün canlı oyunda kazanıldı (25.12.2026). 12-15. günler ve diğer mutfaklar henüz tamamlanmadı.
 - [x] F9 kayıtlarına botların son 30 saniyedeki kararlarını eklemek.
 
 ## Lisans

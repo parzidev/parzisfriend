@@ -27,7 +27,7 @@ namespace ChefBot
         {
             if (!livePpoActive)
             {
-                try { livePpo = PpoPolicy.Load(LiveFile("ppo15.bin")); }
+                try { livePpo = liveAuto ? PpoPolicy.Load(LiveFile(LiveCampaignName("ppo15",".bin"))) : LocalLearning.Load(localPlayPath, () => WorkshopSeed.OpenPolicy(typeof(ChefBotSystem).Assembly, localDish)); }
                 catch (Exception ex) { LiveLog("PPO inactive checkpoint: " + ex.Message); return; }
                 for (int role = 0; role < 8; role++)
                     if (liveNets[role] == null) { LiveLog("PPO inactive missing role=" + role); return; }
@@ -81,7 +81,14 @@ namespace ChefBot
             LivePpoChoice choice;
             if (!livePpoPending[role].TryGetValue(state, out choice) || choice.Step.Action != action) return;
             livePpoPending[role].Remove(state);
-            if (livePpoChoices.Count >= 262144) return;
+            if (!liveAuto && !livePpo.CanLearnDay(liveDay)) return;
+            if (liveAuto && livePpoChoices.Count >= 262144) return;
+            // Keep the most recent actions so terminal credit stays near the result.
+            if (!liveAuto && livePpoChoices.Count == 256)
+            {
+                livePpoCounts[livePpoChoices[0].Step.Role]--;
+                livePpoChoices.RemoveAt(0);
+            }
             CollectLivePpoProgress();
             choice.Confirmed = true;
             if (reward.HasValue) choice.Step.Reward += Math.Max(-1, Math.Min(1, reward.Value));
@@ -95,15 +102,17 @@ namespace ChefBot
             var episode = new List<PpoPolicy.Step>();
             foreach (var choice in livePpoChoices) episode.Add(choice.Step);
             episode[episode.Count - 1].Reward += won ? 1f : -1f;
-            string path = LiveFile("ppo15.bin"), temporary = path + ".live.tmp";
+            string path = liveAuto ? LiveFile(LiveCampaignName("ppo15",".bin")) : localPlayPath, temporary = path + ".live.tmp";
             try
             {
                 // Clone through the checkpoint: a failed update/save leaves the active policy intact.
                 livePpo.Save(temporary);
                 var candidate = PpoPolicy.Load(temporary);
                 candidate.Update(new List<List<PpoPolicy.Step>> { episode }, livePpo.Updates + 7919);
+                if (!liveAuto) candidate.MarkServiceDay(liveDay);
                 candidate.Save(temporary); PpoPolicy.Load(temporary);
-                File.Replace(temporary, path, null);
+                if(liveAuto) File.Replace(temporary, path, null);
+                else LocalLearning.Commit(temporary, path);
                 livePpo = candidate;
                 LiveLog("PPO updates=" + livePpo.Updates + " decisions=" + string.Join(",", livePpoCounts) + " outcome=" + (won ? "win" : "loss"));
             }

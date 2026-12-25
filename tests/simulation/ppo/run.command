@@ -30,5 +30,5 @@ for p in glob.glob(source+'/*.bin'):
 with open(run+'/source-manifest.json','x') as f:json.dump(manifest,f,sort_keys=True,indent=2)
 PY
 "$wine" --bottle "$bottle" "$(winpath "$csc")" /nologo /langversion:9 /optimize+ /deterministic /target:exe /main:ChefBot.PpoRunner "/out:$(winpath "$run/PpoRunner.exe")" PpoPolicy.cs TrainingNet.cs PlatePolicy.cs WasherBatchPolicy.cs CookPolicy.cs MealTimingPolicy.cs OrderWindowPolicy.cs tests/simulation/Menu.cs tests/simulation/Restaurant.cs tests/simulation/Trainer.cs tests/simulation/campaign/*.cs tests/simulation/ppo/*.cs
-"$wine" --bottle "$bottle" "$(winpath "$run/PpoRunner.exe")" "$(winpath "$run/baseline")" "$(winpath "$run/results")" "$rounds" "$seed" "$workers" "${PPO_EPISODES:-4}" "${PPO_EVALUATION_TRIALS:-4}" | tee "$run/train.log"
+"$wine" --bottle "$bottle" "$(winpath "$run/PpoRunner.exe")" "$(winpath "$run/baseline")" "$(winpath "$run/results")" "$rounds" "$seed" "$workers" "${PPO_EPISODES:-4}" "${PPO_EVALUATION_TRIALS:-4}" "${PPO_MODE:-steak}" | tee "$run/train.log"
 echo "Sonuç: $run/results"

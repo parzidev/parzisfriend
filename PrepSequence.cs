@@ -13,7 +13,7 @@ namespace ChefBot
         readonly Dictionary<int, PrepTrial> prepTrials = new Dictionary<int, PrepTrial>();
         string prepSequenceLast = "none";
         int prepSequenceSaved;
-        static string PrepSequencePath => Path.Combine(Dump.Dir, "prep-sequence-v1.bin");
+        string PrepSequencePath => Path.Combine(TrainingRoot, "prep-sequence-v1.bin");
         sealed class PrepTrial
         {
             public Entity Group;

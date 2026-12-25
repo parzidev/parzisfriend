@@ -18,7 +18,7 @@ namespace ChefBot
         bool HasDeferredDishCollection => cur != null && deferredDishTables.ContainsKey(cur.Index);
         bool dishLoaded;
         readonly WasherBatchPolicy washerBatches = new WasherBatchPolicy();
-        string WasherBatchPath => Path.Combine(Dump.Dir, "washer-batches-v1.bin");
+        string WasherBatchPath => Path.Combine(TrainingRoot, "washer-batches-v1.bin");
         float washerBatchObservedAt, washerClock;
         void ObserveDishwasherBatches(float elapsed)
         {
@@ -30,17 +30,16 @@ namespace ChefBot
                 if (!EntityManager.Exists(washer.E) || !EntityManager.HasComponent<Kitchen.CItemProvider>(washer.E)) continue;
                 // Global observation runs outside an agent context. Do not consult its navigation cache.
                 DishwasherStock(washer, out int ready, out int demand, false);
-                int item = LiveProviderItem(washer.E);
-                washerBatches.Observe(washer.E.Index, LiveProviderCount(washer.E), EntityManager.GetComponentData<Kitchen.CItemProvider>(washer.E).Maximum,
-                    ready, demand, dirtyIds.Contains(item), EntityManager.HasComponent<Kitchen.CIsInactive>(washer.E),
-                    CleanIds().Contains(item), washerClock, dutyRandom.NextDouble(), dutyRandom.NextDouble());
+                ObserveWash(.25f, ready, demand);
+                break;
             }
         }
-        string DishPath => Path.Combine(Dump.Dir, "dish-learning-v1.bin");
+        string DishPath => Path.Combine(TrainingRoot, "dish-learning-v1.bin");
         void StartDishLearningDay()
         {
             if (!dishLoaded) { dishPolicy.Load(DishPath); washerBatches.Net.Load(WasherBatchPath); dishLoaded = true; }
             washerClock = 0; washerBatchObservedAt = -1;
+            washEpisodes.Clear();
             washerBatches.Net.StartDay();
             dishDisplayAction = cycleFloorDisplayAction = null;
             cycleFloorDisplayReward = cycleFloorReasonAt = 0;
@@ -78,6 +77,20 @@ namespace ChefBot
         }
         int DishFreeCapacity() => Appls.Where(a => CanWashAt(a, 1517992271))
             .Sum(a => BulkWasher(a) ? Math.Max(0, a.Prov.Maximum - a.Prov.Available) : 1);
+        // Upgraded machines and sinks are compared by their real speed.
+        float DishCycle(Appl a, int dirty)
+        {
+            if (EntityManager.HasComponent<Kitchen.CTakesDuration>(a.E))
+            {
+                float total = EntityManager.GetComponentData<Kitchen.CTakesDuration>(a.E).Total;
+                if (total > 0) return total;
+            }
+            if (GameData.Main.ProcessesView.GetRelevantProcess(dirty, a.Id, out var pair) && Data.TryGet<Item>(dirty, out var item) && item.DerivedProcesses != null)
+                foreach (var p in item.DerivedProcesses)
+                    if (p.Process != null && !p.IsBad && a.Def != null && a.Def.Processes != null && a.Def.Processes.Any(x => x.Process != null && x.Process.ID == p.Process.ID && x.Speed > 0))
+                        return p.Duration / StationSpeed(a, p.Process.ID);
+            return 5f;
+        }
         bool DishDefer(Appl washer)
         {
             if (washer.Id == -823922901) return !WasherReady(washer);
@@ -214,7 +227,7 @@ namespace ChefBot
                 float collect = supplies.Count == 0 ? 0 : supplies.Average(a => (a.Pos - station.Pos).magnitude) + .5f;
                 float estimate = CanWashAt(station, dirty)
                     ? DishPolicy.StationPrior(batch, loaded, capacity, reachableDirty, clean, demand,
-                        travel, collect, batch ? 10f : 5f) : .02f / (1 + travel);
+                        travel, collect, DishCycle(station, dirty)) : .02f / (1 + travel);
                 initial[group.Key] = estimate;
                 contexts.Add(group.Key + ":" + Math.Min(4, loaded) + "/" + Math.Min(4, capacity)
                     + ":t" + Math.Min(4, (int)(travel / 2)) + ":c" + Math.Min(4, (int)(collect / 2)));

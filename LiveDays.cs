@@ -34,7 +34,7 @@ namespace ChefBot
         string liveSetupBlock;
         int LiveEpisode => liveIndex + 1;
         bool LiveLearningActive => liveLoaded && ledger != null && !ledger.Closed
-            && !liveHalted && (livePhase=="prep" || livePhase=="service") && !HasSingleton<SPracticeMode>();
+            && (liveAuto || LivePpoActive) && !liveHalted && (livePhase=="prep" || livePhase=="service") && !HasSingleton<SPracticeMode>();
         static void LiveLog(string msg) => Debug.Log("[parzisfriend] LIVE " + msg);
         static void LivePhase(string value)
         {
@@ -48,7 +48,7 @@ namespace ChefBot
             for(int i=3;i<8;i++)
             {
                 var net = new TrainingNet();
-                if (!net.Load(Path.Combine(Dump.Dir,LiveNames[i])))
+                if (!net.Load(Path.Combine(TrainingRoot,LiveNames[i])))
                 {
                     liveMissing=true;
                     LiveLog("inactive missing/invalid " + LiveNames[i]);
@@ -57,24 +57,6 @@ namespace ChefBot
                 liveNets[i]=net;
             }
             washerBatches.OnChoice=(state,action)=>LiveCredit(2,state,action);
-            // Optional public snapshot for normal play. The supervised campaign
-            // owns a separate writable copy under real-days.
-            string snapshot = Path.Combine(Dump.Dir, "ppo15.bin");
-            if (!liveAuto && File.Exists(snapshot))
-            {
-                try
-                {
-                    var policy = PpoPolicy.Load(snapshot);
-                    for (int i = 0; i < liveNets.Length; i++)
-                    {
-                        int role = i;
-                        liveNets[i].PolicyChoice = (state, mask, roll) =>
-                            policy.Choose(role, state, mask, roll, out _, out _);
-                    }
-                    LiveLog("PPO snapshot loaded for play updates=" + policy.Updates);
-                }
-                catch (Exception ex) { LiveLog("PPO snapshot ignored: " + ex.Message); }
-            }
             liveLoaded=true;
             LiveLog("loaded production, cleaning, service-dispatch, kitchen-timing, equipment");
             return true;
@@ -93,7 +75,7 @@ namespace ChefBot
             liveMasks.Remove(state);
             ledger.SetTime(liveServiceClock);
             ledger.Record(role,state,action,role<3 || (mask & (mask-1))!=0);
-            if(untilDay15)LivePpoConfirmed(role,state,action);
+            if(LivePpoActive)LivePpoConfirmed(role,state,action);
             if(ledger.Executed[role]==1) LiveLog("decision role="+role+" action="+action+" mask="+mask);
         }
         void LiveLocalCredit(int role,float[] state,int action,float reward)
@@ -101,8 +83,8 @@ namespace ChefBot
             if (!LiveLearningActive || !liveMasks.TryGetValue(state,out int mask)) return;
             liveMasks.Remove(state);
             ledger.SetTime(liveServiceClock);
-            if(untilDay15)LivePpoConfirmed(role,state,action,reward);
-            ledger.Local(role,state,action,mask,reward,(t,r)=>{if(!LivePpoActive)liveNets[t.Role].LearnChoice(0,t.State,t.Action,r);});
+            if(LivePpoActive)LivePpoConfirmed(role,state,action,reward);
+            ledger.Local(role,state,action,mask,reward,(t,r)=>{if(liveAuto && !LivePpoActive)liveNets[t.Role].LearnChoice(0,t.State,t.Action,r);});
         }
         void LiveFinish(bool won)
         {
@@ -111,11 +93,16 @@ namespace ChefBot
             ledger.SetTime(liveServiceClock);
             var counts=ledger.Updates;
             if(!ledger.Finish(won,!won,HasSingleton<SPracticeMode>(),(t,r)=>{
-                if(!LivePpoActive)liveNets[t.Role].LearnChoice(0,t.State,t.Action,r);
+                if(liveAuto && !LivePpoActive)liveNets[t.Role].LearnChoice(0,t.State,t.Action,r);
             }))return;
-            if(untilDay15)LivePpoFinish(won);
-            FinishRareReserveDay(won);
-            for(int i=0;i<8;i++)if(counts[i]>0)liveNets[i].Save(Path.Combine(Dump.Dir,LiveNames[i]));
+            bool learnReserve = liveAuto || (LivePpoActive && livePpo.CanLearnDay(liveDay));
+            if(LivePpoActive)LivePpoFinish(won);
+            FinishJobDay(won);
+            FinishWashDay(won);
+            FinishReserveDay(won);
+            if(learnReserve) FinishRareReserveDay(won);
+            if(!liveAuto) { LivePpoStop(); LivePhase("idle"); return; }
+            for(int i=0;i<8;i++)if(counts[i]>0)liveNets[i].Save(Path.Combine(TrainingRoot,LiveNames[i]));
             string row = DateTime.UtcNow.ToString("o")+"\t"+LiveEpisode+"\t"+liveDay+"\t"+(won?"win":"loss")+"\t"
                 +string.Join(",",ledger.Executed)+"\t"+string.Join(",",counts);
             row += "\t"+ledger.Telemetry;
@@ -190,14 +177,18 @@ namespace ChefBot
             liveServiceClock=0; liveScanAt=-1; liveReadyCount=0; liveObservedAt=Now; liveCourse.Clear(); liveEating.Clear();
             cleaningChoices.Reset();
             BeginRareReserveDay();
+            ResetJobDay();
+            ResetWashDay();
+            ResetReserveDay();
             liveMasks.Clear();liveMealReadyAt.Clear();livePrepChoices.Clear();
             LivePhase("prep");
+            if(!liveAuto) LocalPlayStart();
             if(untilDay15 && liveAuto)
             {
                 if(!LiveCampaignCheckpoint())return;
                 LivePpoStart();
                 if(!LivePpoActive){LiveStop("PPO model unavailable");return;}
-                try {liveCampaignModelId=LiveFingerprint(File.ReadAllBytes(LiveFile("ppo15.bin")));}
+                try {liveCampaignModelId=LiveFingerprint(File.ReadAllBytes(LiveFile(LiveCampaignName("ppo15",".bin"))));}
                 catch(Exception ex){LiveStop("PPO model identification failed: "+ex.Message);return;}
             }
             if(liveAuto)
@@ -275,7 +266,7 @@ namespace ChefBot
                     liveEating.Add(group);
                 }
             int before=ledger.Served+ledger.Completed;
-            ledger.Observe(portions,completed,expired,waiting,(t,r)=>{if(!LivePpoActive)liveNets[t.Role].LearnChoice(0,t.State,t.Action,r);});
+            ledger.Observe(portions,completed,expired,waiting,(t,r)=>{if(liveAuto && !LivePpoActive)liveNets[t.Role].LearnChoice(0,t.State,t.Action,r);});
             ObserveRareReserveProgress(ledger.Served+ledger.Completed>before);
         }
         bool LivePatienceOffer()
@@ -345,6 +336,7 @@ namespace ChefBot
                         if(liveIndex<0 || (!stopAtWin && !untilDay15 && liveIndex>=livePlan.Length))throw new InvalidDataException("training manifest already completed");
                         liveGuarded=true;
                         liveAuto=true;
+                        Application.runInBackground=true;
                         LivePhase("hq");
                         if(File.Exists(LiveFile("stop"))){LiveStop("requested at startup");return;}
                     }
@@ -387,6 +379,9 @@ namespace ChefBot
             if(liveAuto && File.Exists(LiveFile("stop"))){LiveStop("requested");return;}
             bool layout=HasSingleton<SLayout>() && HasSingleton<SDay>();
             bool transition=HasSingleton<SPerformSceneTransition>();
+            if (!liveAuto && !layout && HasSingleton<SSelectedLayoutPedestal>()) returnedToLobby = true;
+            if (!liveAuto && enabled && layout && !transition && !HasSingleton<SPracticeMode>())
+                SelectTrainingSave();
             if(liveAuto && livePhase=="hq")
             {
                 if(HasSingleton<SSelectedLayoutPedestal>() && HasSingleton<SDishPedestal>() && !transition)LiveLoad();
@@ -403,7 +398,7 @@ namespace ChefBot
                 if(!stopAtWin && !untilDay15 && liveIndex>=livePlan.Length){ LiveStop("completed "+liveIndex);return; }
                 LiveLoad();return;
             }
-            if(HasSingleton<SPracticeMode>()){if(liveAuto)LiveStop("practice excluded");else {ledger=null; livePhase="idle";}return;}
+            if(HasSingleton<SPracticeMode>()){if(liveAuto)LiveStop("practice excluded");else {LivePpoStop(); ledger=null; livePhase="idle";}return;}
             if(liveAuto && livePhase=="loading")
             {
                 if(Now-liveAt>45){ LiveStop("load timeout");return;}
@@ -425,9 +420,10 @@ namespace ChefBot
             }
             if(!liveAuto && (livePhase=="idle" || ledger==null || ledger.Closed))
             {
-                if(!layout || transition || !enabled || !HasSingleton<SIsDayTime>() || HasSingleton<SGameOver>() || HasSingleton<CPopupEndDayData>() || LivePatienceOffer() || !LoadLiveNets())return;
+                if(!layout || transition || !enabled || !HasSingleton<SIsDayTime>() || HasSingleton<SGameOver>() || HasSingleton<CPopupEndDayData>() || LivePatienceOffer() || localDirectory == null || !LoadLiveNets())return;
                 LiveBegin();
             }
+            if(!liveAuto && LivePpoActive && !LocalPlayMatches()) { LiveStop("save changed, no score"); return; }
             if(ledger==null || ledger.Closed)return;
             // Recipe notices also capture movement during an unpaused prep.
             if(liveAuto && (Time.IsPaused || livePhase=="prep")) LiveDismissRecipe();

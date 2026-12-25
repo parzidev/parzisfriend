@@ -11,12 +11,26 @@ namespace ChefBot
         readonly TrainingNet training = new TrainingNet();
         readonly Dictionary<int, float> trainingDelays = new Dictionary<int, float>();
         bool trainingLoaded;
-        enum TrainingView { Compact, Details, Hidden }
-        TrainingView trainingView;
-        static string CookTrainingPath => Path.Combine(Dump.Dir, "rookie-cook-v1.bin");
+        internal enum TrainingView { Hidden, Compact, Details }
+        const string TrainingViewKey = "parzisfriend.trainingView";
+        TrainingView trainingView = TrainingView.Hidden;
+        internal TrainingView CurrentTrainingView => trainingView;
+        void LoadTrainingView()
+        {
+            int value = PlayerPrefs.GetInt(TrainingViewKey, 0);
+            trainingView = value >= 0 && value <= (int)TrainingView.Details ? (TrainingView)value : TrainingView.Hidden;
+        }
+        internal void SetTrainingView(TrainingView view)
+        {
+            if (view == trainingView) return;
+            trainingView = view;
+            PlayerPrefs.SetInt(TrainingViewKey, (int)view);
+            PlayerPrefs.Save();
+        }
+        string CookTrainingPath => Path.Combine(TrainingRoot, "rookie-cook-v1.bin");
         string lastTrainingEvent = "";
         float lastTrainingTime = -10f;
-        static string DutyMemoryPath => Path.Combine(Dump.Dir, "rookie-duty-memory-v1.bin");
+        string DutyMemoryPath => Path.Combine(TrainingRoot, "rookie-duty-memory-v1.bin");
         string DutyMemoryDump() => dutyMemory.Summary;
         void SaveDutyMemory()
         {
@@ -24,7 +38,7 @@ namespace ChefBot
             try { Directory.CreateDirectory(Dump.Dir); dutyMemory.Save(DutyMemoryPath); }
             catch (Exception ex) { Debug.LogWarning("[parzisfriend] duty memory save: " + ex.Message); }
         }
-        static string TrainingPath => Path.Combine(Dump.Dir, "rookie-waiter-v1.bin");
+        string TrainingPath => Path.Combine(TrainingRoot, "rookie-waiter-v1.bin");
 
         void StartTrainingDay()
         {
@@ -76,7 +90,7 @@ namespace ChefBot
         float nextCheckpointRetry;
         void CheckpointLearning()
         {
-            if (!trainingLoaded || Now < nextCheckpointRetry) return;
+            if (!trainingLoaded || Now < nextCheckpointRetry || HasSingleton<Kitchen.SPracticeMode>()) return;
             void Write(string path, Action<string> save)
             {
                 try { Directory.CreateDirectory(Dump.Dir); save(path); }
@@ -104,6 +118,7 @@ namespace ChefBot
 
         void SaveTraining(bool terminal)
         {
+            if (HasSingleton<Kitchen.SPracticeMode>()) return;
             SaveDutyMemory();
             ObserveMealTiming(terminal);
             if (terminal) ResetOrderWindows();

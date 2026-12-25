@@ -7,6 +7,10 @@ namespace ChefBot
         static readonly string[] Codes = { "en", "fr", "de", "es", "ja", "pl", "pt-BR", "ru", "zh-CN", "zh-TW", "ko", "tr" };
         static readonly Dictionary<string, string[]> Rows = new Dictionary<string, string[]>
         {
+            { "Eğitim paneli", new [] { "Training panel", "Suivi de l’apprentissage", "Lernanzeige", "Panel de aprendizaje", "学習パネル", "Panel treningu", "Painel de treino", "Панель обучения", "训练面板", "訓練面板", "학습 패널", "Eğitim paneli" } },
+            { "Gizli", new [] { "Hidden", "Masqué", "Aus", "Oculto", "非表示", "Ukryty", "Oculto", "Скрыто", "隐藏", "隱藏", "숨김", "Gizli" } },
+            { "Özet", new [] { "Compact", "Résumé", "Kompakt", "Resumen", "概要", "Skrót", "Resumo", "Кратко", "简洁", "精簡", "요약", "Özet" } },
+            { "Detaylı", new [] { "Details", "Détails", "Details", "Detalles", "詳細", "Szczegóły", "Detalhes", "Подробно", "详细", "詳細", "상세", "Detaylı" } },
             { "Durdur  F8", new [] { "Stop F8", "Arrêter F8", "Stopp F8", "Parar F8", "停止 F8", "Stop F8", "Parar F8", "Стоп F8", "停止 F8", "停止 F8", "중지 F8", "Durdur  F8" } },
             { "Başlat  F8", new [] { "Start F8", "Démarrer F8", "Start F8", "Iniciar F8", "開始 F8", "Start F8", "Iniciar F8", "Пуск F8", "启动 F8", "啟動 F8", "시작 F8", "Başlat  F8" } },
             { "Kapat  F1", new [] { "Close F1", "Fermer F1", "Schließen F1", "Cerrar F1", "閉じる F1", "Zamknij F1", "Fechar F1", "Закрыть F1", "关闭 F1", "關閉 F1", "닫기 F1", "Kapat  F1" } },

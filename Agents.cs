@@ -259,7 +259,7 @@ namespace ChefBot
         static void CollectPickups(Node n, HashSet<Entity> into)
         {
             if (n == null) return;
-            if (n.Kind == NK.Pickup && n.Holder != Entity.Null) into.Add(n.Holder);
+            if ((n.Kind == NK.Pickup || n.Kind == NK.Await) && n.Holder != Entity.Null) into.Add(n.Holder);
             CollectPickups(n.Child, into);
             foreach (var p in n.Parts) CollectPickups(p, into);
         }

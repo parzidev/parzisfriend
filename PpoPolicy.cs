@@ -15,6 +15,14 @@ namespace ChefBot
         readonly float[] weights = new float[Count], moment = new float[Count], variance = new float[Count];
         int optimizerSteps;
         public int Updates { get; private set; }
+        // Preserve the original format for starter models and supervised campaigns.
+        internal int LastServiceDay { get; private set; } = -1;
+        internal bool CanLearnDay(int day) => day >= 0 && day > LastServiceDay;
+        internal void MarkServiceDay(int day)
+        {
+            if (!CanLearnDay(day)) throw new InvalidOperationException("Already scored.");
+            LastServiceDay = day;
+        }
         public sealed class Step
         {
             public int Role, Action, Mask;
@@ -173,6 +181,7 @@ namespace ChefBot
             unchecked
             {
                 hash = (hash ^ (uint)Updates) * 16777619;
+                if (LastServiceDay >= 0) hash = (hash ^ (uint)LastServiceDay) * 16777619;
                 hash = (hash ^ (uint)optimizerSteps) * 16777619;
                 foreach (var array in new[] { weights, moment, variance })
                     foreach (float x in array) foreach (byte b in BitConverter.GetBytes(x)) hash = (hash ^ b) * 16777619;
@@ -185,7 +194,8 @@ namespace ChefBot
             using (var stream = new FileStream(path, FileMode.Create, FileAccess.Write))
             using (var writer = new BinaryWriter(stream))
             {
-                writer.Write(0x50504F31); writer.Write(Count); writer.Write(Updates); writer.Write(optimizerSteps);
+                writer.Write(LastServiceDay < 0 ? 0x50504F31 : 0x50504F32); writer.Write(Count); writer.Write(Updates); writer.Write(optimizerSteps);
+                if (LastServiceDay >= 0) writer.Write(LastServiceDay);
                 foreach (var array in new[] { weights, moment, variance }) foreach (float x in array) writer.Write(x);
                 writer.Write(Checksum());
             }
@@ -195,8 +205,16 @@ namespace ChefBot
             using (var stream = File.OpenRead(path))
             using (var reader = new BinaryReader(stream))
             {
-                if (stream.Length != 20 + Count * 12 || reader.ReadInt32() != 0x50504F31 || reader.ReadInt32() != Count) throw new InvalidDataException("Invalid PPO checkpoint.");
+                if (stream.Length < 8) throw new InvalidDataException("Truncated PPO checkpoint.");
+                int format = reader.ReadInt32();
+                bool local = format == 0x50504F32;
+                if ((!local && format != 0x50504F31) || stream.Length != (local ? 24 : 20) + Count * 12 || reader.ReadInt32() != Count) throw new InvalidDataException("Invalid PPO checkpoint.");
                 var policy = new PpoPolicy(0); policy.Updates = reader.ReadInt32(); policy.optimizerSteps = reader.ReadInt32();
+                if (local)
+                {
+                    policy.LastServiceDay = reader.ReadInt32();
+                    if (policy.LastServiceDay < 0) throw new InvalidDataException("Invalid service day.");
+                }
                 if (policy.Updates < 0 || policy.optimizerSteps < 0) throw new InvalidDataException("Invalid PPO counters.");
                 foreach (var array in new[] { policy.weights, policy.moment, policy.variance })
                     for (int i = 0; i < Count; i++) { float x = reader.ReadSingle(); if (!Finite(x) || (array == policy.variance && x < 0)) throw new InvalidDataException("Invalid PPO parameters."); array[i] = x; }

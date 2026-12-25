@@ -369,12 +369,15 @@ namespace ChefBot
                 case NK.Drain:
                     foreach (var step in DrainPasta(n, depth)) yield return step;
                     yield break;
+                case NK.Await:
+                    foreach (var step in AwaitAhead(n)) yield return step;
+                    yield break;
                 case NK.Split:
                 {
                     foreach (var step in EnsureParent(n, depth)) yield return step;
                     if (!R) yield break;
                     Snapshot();
-                    var source = FindHolderOf(n.Child.Item);
+                    var source = FindHolderOf(n.Child.Item, n.Child);
                     if (source == Entity.Null) { R = false; yield break; }
                     if (n.Item == MushroomPolicy.Serving && n.Child.Item == MushroomPolicy.CookedPot)
                     {
@@ -599,7 +602,9 @@ namespace ChefBot
                             }
                             foreach (var _ in ExecHand(comp, depth + 1)) yield return 0;
                             if (!R) { if (d != Entity.Null) Reserved.Remove(d); yield break; }
+                            int added = ItemId(MyHeld());
                             foreach (var _ in PutOn(d)) yield return 0;
+                            if (!R) foreach (var _ in ReturnEmptied(added)) yield return 0;
                             if (!R) { Reserved.Remove(d); yield break; }
                         }
                     }
@@ -664,6 +669,16 @@ namespace ChefBot
             }
         }
 
+        // Pouring a bowl or pot leaves the empty vessel in hand: the ingredient did go in.
+        IEnumerable<int> ReturnEmptied(int added)
+        {
+            R = false;
+            int left = ItemId(MyHeld());
+            if (left == 0 || left == added || !Data.TryGet<Item>(added, out var item) || item.DisposesTo == null || item.DisposesTo.ID != left) yield break;
+            foreach (var step in DropHeld(preferProvider: true)) yield return step;
+            R = MyHeld() == Entity.Null;
+        }
+
         bool IsAutoProcess(int src, int requiredProcess)
         {
             FindWorkstation(src, requiredProcess, out bool auto);
@@ -703,7 +718,7 @@ namespace ChefBot
             R = true;
             Snapshot();
             int parentId = split.Child.Item;
-            if (FindHolderOf(parentId) != Entity.Null) yield break;
+            if (FindHolderOf(parentId, split.Child) != Entity.Null) yield break;
             foreach (var _ in ExecHand(split.Child, depth + 1)) yield return 0;
             if (!R) yield break;
             Snapshot();
@@ -712,11 +727,12 @@ namespace ChefBot
             foreach (var _ in PutOn(spot)) yield return 0;
         }
 
-        Entity FindHolderOf(int itemId)
+        // made tells apart two trays with the same id but different toppings or flavours.
+        Entity FindHolderOf(int itemId, Node made = null)
         {
             Entity best = Entity.Null; float bd = 1e9f;
             foreach (var a in Appls)
-                if (a.HeldId == itemId && !a.IsTable && !a.IsBin && Reachable(a))
+                if (a.HeldId == itemId && !a.IsTable && !a.IsBin && Reachable(a) && !AheadCooking(a) && ContentsFit(a.Held, made))
                 {
                     float d = CookPickupCost(a);
                     if (d < bd) { bd = d; best = a.E; }
@@ -729,7 +745,7 @@ namespace ChefBot
         {
             R = false;
             Snapshot();
-            var holder = FindHolderOf(split.Child.Item);
+            var holder = FindHolderOf(split.Child.Item, split.Child);
             if (holder == Entity.Null) { Log("slice parent vanished: " + Dump.Name(split.Child.Item)); yield break; }
             if (split.Item == MushroomPolicy.Serving && split.Child.Item == MushroomPolicy.CookedPot)
             {

@@ -102,6 +102,30 @@ namespace ChefBot
             .Where(a => !float.IsPositiveInfinity(a.Cost)).OrderBy(a => a.Cost)
             .Select(a => a.Target).FirstOrDefault();
 
+        HashSet<int> providedItems;
+        bool IsCleaning(int process) => Data.TryGet<Process>(process, out var p) && p.name.StartsWith("Clean", StringComparison.Ordinal);
+
+        // Woks give their whole cooked contents to a held plate; there is no portion item to split off.
+        static bool GivesContents(Item i) => i.SplitByComponents && i.AllowSplitMerging
+            && i.SplitByComponentsHolder != null && i.SplitByComponentsWrapper == null && i.SplitSubItem == null;
+
+        // A tray, bowl or glass names one dedicated source for every stage of its recipe.
+        // Only food nothing else can produce is taken from a source as it is.
+        bool AbstractSource(Item it)
+        {
+            if (providedItems == null)
+                providedItems = new HashSet<int>(Data.Get<Appliance>().Where(x => x.Properties != null).SelectMany(x => x.Properties).SelectMany(x =>
+                    x is CItemProvider p ? new[] { p.DefaultProvidedItem } : x is CVariableProvider v ? new[] { v.Provide1, v.Provide2, v.Provide3 } : new int[0]));
+            if (providedItems.Contains(it.ID)) return true;
+            // Bones are left behind once a turkey is carved; a running kitchen finds them lying around.
+            if (it.DedicatedProvider == null && it.DisposesTo == null && allItems.Any(i => i.SplitCount > 1 && i.SplitDepletedItems != null
+                && i.SplitDepletedItems.Contains(it) && i.SplitSubItem != it)) return true;
+            if (it.DedicatedProvider == null && (it.DerivedProcesses == null || !it.DerivedProcesses.Any(p => !p.IsBad && p.Result != null))) return false;
+            if (madeBy.TryGetValue(it.ID, out var made) && made.Any(d => !d.Bad && d.Src.ID != it.ID && !IsCleaning(d.Process))) return false;
+            if (splitOf.ContainsKey(it.ID) || (depletedOf.ContainsKey(it.ID) && it.DedicatedProvider == null)) return false;
+            return !(it is ItemGroup g) || g.DerivedSets == null || g.DerivedSets.All(x => x.OrderingOnly);
+        }
+
         void Solve()
         {
             BuildIndexes();
@@ -112,9 +136,11 @@ namespace ChefBot
             // ---- leaves: things we can simply take
             var fetch = new Dictionary<int, Opt>();
             var pickup = new Dictionary<int, Opt>();
+            var awaited = new Dictionary<int, Opt>();
+            AheadLeaves(awaited);
             if (abstractMode)
             {
-                foreach (var it in allItems) if (it.DedicatedProvider != null) fetch[it.ID] = new Opt { Kind = NK.Fetch, Cost = 2 };
+                foreach (var it in allItems) if (AbstractSource(it)) fetch[it.ID] = new Opt { Kind = NK.Fetch, Cost = 2 };
             }
             else
             {
@@ -133,12 +159,12 @@ namespace ChefBot
                     var a = leaf;
                     if (!CookStockClaimed(a) && a.IsProvider && a.Prov.ProvidedItem != 0 && a.Prov.ProvidedComponents.IsNonGroup && a.Prov.HasAvailableItems() && (a.Prov.ProvidedItem != 793377380 || LivePlateSource(a)) && !fetch.ContainsKey(a.Prov.ProvidedItem) && Reachable(a))
                         fetch[a.Prov.ProvidedItem] = new Opt { Kind = NK.Fetch, Cost = 2, Ent = a.E };
-                    if (!CookStockClaimed(a) && a.HeldId != 0 && !a.IsTable && !a.IsBin && (!a.IsProvider || a.Id == -1609758240) && !a.IsSink && !Reserved.Contains(a.E) && !pickup.ContainsKey(a.HeldId) && (a.HeldId != 793377380 || LivePlateSource(a)) && LooseOk(a) && Reachable(a))
+                    if (!AheadCooking(a) && !CookStockClaimed(a) && a.HeldId != 0 && !a.IsTable && !a.IsBin && (!a.IsProvider || a.Id == -1609758240) && !a.IsSink && !Reserved.Contains(a.E) && !pickup.ContainsKey(a.HeldId) && (a.HeldId != 793377380 || LivePlateSource(a)) && LooseOk(a) && Reachable(a))
                         pickup[a.HeldId] = new Opt { Kind = NK.Pickup, Cost = 1, Ent = a.E };
                 }
             }
 
-            var sliceParents = allItems.Where(i => i.SplitSubItem != null).ToList();
+            var sliceParents = allItems.Where(i => (i.SplitSubItem != null && i.SplitByCopying) || GivesContents(i)).ToList();   // a slice must carry its toppings
             var closureCache = new Dictionary<int, HashSet<int>>();
 
             bool changed = true;
@@ -150,13 +176,14 @@ namespace ChefBot
                 void Try(int id, Opt o)
                 {
                     if (o.Cost < C(id)) { cost[id] = o.Cost; choice[id] = o; changed = true; }
-                    if (o.Kind != NK.Pickup && o.Cost < CNL(id)) { costNL[id] = o.Cost; choiceNL[id] = o; changed = true; }
+                    if (o.Kind != NK.Pickup && o.Kind != NK.Await && o.Cost < CNL(id)) { costNL[id] = o.Cost; choiceNL[id] = o; changed = true; }
                 }
 
                 foreach (var item in allItems)
                 {
                     int id = item.ID;
                     if (fetch.TryGetValue(id, out var fo)) Try(id, fo);
+                    if (awaited.TryGetValue(id, out var ao)) Try(id, ao);
                     if (id != BroccoliPolicy.RawPot && id != MushroomPolicy.RawBroth && pickup.TryGetValue(id, out var po)) Try(id, po);
 
                     if (id == -748726515 && C(-1514413821) < INF
@@ -205,10 +232,12 @@ namespace ChefBot
                         // slice route: container (plate) + a slice cut from a bigger dish that already contains our components
                         foreach (var set in g.DerivedSets ?? new List<ItemGroup.ItemSet>())
                             if (!set.OrderingOnly && set.IsMandatory && set.Items.Count == 1) { container = set.Items[0]; break; }
+                        container = container ?? (g.DerivedSets ?? new List<ItemGroup.ItemSet>())
+                            .Where(x => !x.OrderingOnly && x.IsMandatory).SelectMany(x => x.Items).FirstOrDefault(m => m.ID == g.DisposesTo?.ID);
                         if (container != null && C(container.ID) < INF)
                             foreach (var parent in sliceParents)
                             {
-                                if (parent.SplitSubItem.ID == id || C(parent.ID) >= INF) continue;
+                                if (parent.SplitSubItem?.ID == id || parent.ID == id || C(parent.ID) >= INF) continue;
                                 if (!closureCache.TryGetValue(parent.ID, out var cl))
                                 {
                                     var tree = Build(parent.ID, true, 0);   // canonical recipe, not a stocked item that hides its ingredients
@@ -229,7 +258,7 @@ namespace ChefBot
             {
                 if (set.OrderingOnly || !(set.IsMandatory || set.Min > 0)) continue;
                 if (set.IsMandatory && set.Items.Count == 1 && set.Items[0].ID == container.ID) continue;
-                int need = Mathf.Max(set.Min, 1), have = set.Items.Count(m => cl.Contains(m.ID));
+                int need = Mathf.Max(set.Min, 1), have = set.Items.Count(m => m.ID == container.ID || cl.Contains(m.ID));
                 if (have < need) return false;
             }
             return true;
@@ -253,6 +282,7 @@ namespace ChefBot
             {
                 case NK.Fetch: return new Node { Kind = NK.Fetch, Item = x, Provider = o.Ent, Cost = 2 };
                 case NK.Pickup: return new Node { Kind = NK.Pickup, Item = x, Holder = o.Ent, Cost = 1 };
+                case NK.Await: return new Node { Kind = NK.Await, Item = x, Holder = o.Ent, Cost = 1 };
                 case NK.Drain:
                 {
                     var child = Build(-1514413821, false, depth + 1);
@@ -282,7 +312,7 @@ namespace ChefBot
                         var cn = Build(o.Container.ID, false, depth + 1);
                         var pn = Build(o.Parent.ID, false, depth + 1);
                         if (cn == null || pn == null) return null;
-                        var split = new Node { Kind = NK.Split, Item = o.Parent.SplitSubItem.ID, Child = pn, Cost = pn.Cost + 2 };
+                        var split = new Node { Kind = NK.Split, Item = (o.Parent.SplitSubItem ?? o.Parent).ID, Child = pn, Cost = pn.Cost + 2 };
                         var node = new Node { Kind = NK.Compose, Item = x, Cost = cn.Cost + split.Cost + 2 };
                         node.Parts.Add(cn); node.Parts.Add(split);
                         return node;
@@ -292,32 +322,58 @@ namespace ChefBot
             return null;
         }
 
+        // A tin accepts batter only together with its milk or flavouring. Mix those in the bowl
+        // first, then pour the bowl over the tin; the bowl itself stays on the counter.
+        void PourMixture(ItemGroup g, Node container, List<Node> parts, int depth)
+        {
+            if (parts.Count < 2 || GivesContents(g)) return;
+            foreach (var bowl in allItems.OfType<ItemGroup>().Where(GivesContents))
+            {
+                var slots = Slots(bowl);
+                if (slots.Count == 0 || slots.Sum(x => Math.Max(1, x.Need)) != parts.Count) continue;
+                var chosen = RecipeOrder.Allocate(slots, parts.Select(p => p.Item).ToList(), (a, b) => a == b, C, INF);
+                if (chosen == null) continue;
+                var used = chosen.SelectMany(x => x).OrderBy(x => x).ToList();
+                if (!used.SequenceEqual(parts.Select(p => p.Item).OrderBy(x => x))) continue;
+                var mixed = new Node { Kind = NK.Compose, Item = bowl.ID, Cost = parts.Sum(p => p.Cost) + 2 };
+                // The bowl returns to its own stand, so it carries the other ingredients.
+                mixed.Parts.AddRange(parts.OrderBy(p => Data.TryGet<Item>(p.Item, out var it) && it.DisposesTo == bowl.SplitByComponentsHolder ? 0 : 1));
+                parts.Clear();
+                parts.Add(new Node { Kind = NK.Split, Item = bowl.ID, Child = mixed, Cost = mixed.Cost + 2 });
+                return;
+            }
+        }
+
         Node BuildCompose(ItemGroup g, int depth)
         {
             var parts = new List<Node>();
             Node baseNode = null;
-            foreach (var set in g.DerivedSets ?? new List<ItemGroup.ItemSet>())
+            var sets = (g.DerivedSets ?? new List<ItemGroup.ItemSet>()).Where(x => !x.OrderingOnly).ToList();
+            var requested = RecipeOrder.Allocate(sets.Select(x => new RecipeOrder.Slot
             {
-                if (set.OrderingOnly) continue;
-                int need = Mathf.Max(set.Min, set.IsMandatory ? 1 : 0);
-                var requested = orderWanted == null ? new List<Item>() : set.Items
-                    .Where(m => orderWanted.Any(w => OrderMember(m.ID, w))).ToList();
-                if (requested.Count > set.Max) return null;
-                need = Math.Max(need, requested.Count);
-                if (need <= 0) continue;
-                // A requested alternative replaces the canonical member of that set.
-                var cands = requested.Concat(set.Items.Where(m => !requested.Contains(m))
-                    .Where(m => C(m.ID) < INF).OrderBy(m => C(m.ID)))
-                    .Take(need).ToList();
-                if (cands.Count < need) return null;
-                foreach (var m in cands)
+                Need = Mathf.Max(x.Min, x.IsMandatory ? 1 : 0), Max = x.Max, Members = x.Items.Select(m => m.ID).ToList()
+            }).ToList(), orderTokens, OrderMember, C, INF);
+            if (requested == null) return null;
+            for (int si = 0; si < sets.Count; si++)
+            {
+                var set = sets[si];
+                foreach (int id in requested[si])
                 {
-                    var n = Build(m.ID, false, depth + 1);
+                    var n = Build(id, false, depth + 1);
                     if (n == null) return null;
                     // the single mandatory member (plate, board, tray...) is the container => base
                     if (baseNode == null && set.IsMandatory && set.Items.Count == 1) baseNode = n;
                     else parts.Add(n);
                 }
+            }
+            // Whatever is left once the food is thrown away is the plate, tin or pot it was built in.
+            int vessel = g.DisposesTo == null || (baseNode != null && baseNode.Item == g.DisposesTo.ID) ? -1
+                : parts.FindIndex(p => p.Item == g.DisposesTo.ID && p.Kind != NK.Split);
+            if (vessel >= 0)
+            {
+                if (baseNode != null) parts.Add(baseNode);
+                baseNode = parts[vessel];
+                parts.RemoveAt(vessel);
             }
             if (baseNode == null)
             {
@@ -336,6 +392,7 @@ namespace ChefBot
                 if (bi < 0) return null;
                 var tmpN = parts[bi]; parts[bi] = baseNode; baseNode = tmpN;
             }
+            PourMixture(g, baseNode, parts, depth);
             var node = new Node { Kind = NK.Compose, Item = g.ID };
             node.Parts.Add(baseNode);
             node.Parts.AddRange(parts);

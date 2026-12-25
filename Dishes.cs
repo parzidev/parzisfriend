@@ -30,11 +30,14 @@ namespace ChefBot
         bool IsRackAppl(Appl a) { return a.IsDirtyStack || IsRackName(a.Name); }
 
         /// <summary>Chairs, ghosts and mop water do not stop a walking player, so they must not block the bots' paths.</summary>
+        // Overnight shop offers stand on the floor, but the game removes them at day start.
+        bool morningLayout;
         bool IsBlockingOccupant(Vector3 p)
         {
             var occ = TileManager.GetOccupant(p);
             if (occ == Entity.Null) return false;
             var em = EntityManager;
+            if (morningLayout && em.HasComponent<CShopEntity>(occ)) return false;
             return !(em.HasComponent<CApplianceChair>(occ) || em.HasComponent<CApplianceGhostChair>(occ) || em.HasComponent<CApplianceGhost>(occ) || em.HasComponent<CDoesNotOccupy>(occ));
         }
 

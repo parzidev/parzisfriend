@@ -37,9 +37,16 @@ namespace ChefBot
         bool IngredientAccessible(Entity e)
         {
             if (EntityManager.HasComponent<CHeldAppliance>(e) || !nav.IsKitchen(PosOf(e))) return false;
-            var faces = new HashSet<Vector2Int>(nav.StandingCells(PosOf(e)).Where(c => nav.IsKitchen(Nav.Center(c))));
-            return agents.Any(a => !a.RemoveMe && a.Me != Entity.Null && EntityManager.Exists(a.Me)
-                && EntityManager.HasComponent<CPosition>(a.Me) && nav.Path(PosOf(a.Me), faces) != null);
+            // Judge the kitchen as it will be during service: a blueprint that landed in
+            // front of a provider overnight does not make it unreachable.
+            morningLayout = true;
+            try
+            {
+                var faces = new HashSet<Vector2Int>(nav.StandingCells(PosOf(e)).Where(c => nav.IsKitchen(Nav.Center(c))));
+                return agents.Any(a => !a.RemoveMe && a.Me != Entity.Null && EntityManager.Exists(a.Me)
+                    && EntityManager.HasComponent<CPosition>(a.Me) && nav.Path(PosOf(a.Me), faces) != null);
+            }
+            finally { morningLayout = false; }
         }
 
         bool IngredientPreview(Vector2Int target)

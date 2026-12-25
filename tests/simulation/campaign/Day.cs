@@ -12,7 +12,7 @@ namespace ChefBot
     {
         internal int Requested, Served, Lost, Burned, Washed, Produced, Cleaned, Cleared, WaitSeconds, Money, Upgrades;
         internal int Elapsed, Tables, CleanPlates, DirtyPlates, Spills, Budget, KitchenLevel, ServiceLevel, WashLevel, Discarded;
-        internal int ChefHandoffSeconds, KitchenLaborSeconds;
+        internal int ChefHandoffSeconds, KitchenLaborSeconds, MapDistance;
         internal bool Won;
         internal string Reason = "";
         internal readonly List<SimSample> Samples = new List<SimSample>();
@@ -65,7 +65,7 @@ namespace ChefBot
             var dirtyTables = new int[tables];
             var parties = new List<Party>();
             int arrival = 0;
-            int mapDistance=r.Next(1,4);
+            int mapDistance=r.Next(1,4);output.MapDistance=mapDistance;
             for (int i = 0; i < 7 + day; i++)
             {
                 var p = new Party { Arrival = arrival, Size = r.Next(1, day>=5?5:4), Variant = r.Next(menu.Variants) };

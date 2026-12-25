@@ -21,8 +21,8 @@ namespace ChefBot
         int routeDay, routePause;
         string routeLayout;
         void SampleRoutePause() { if (Time.IsPaused) routePause++; }
-        static string WaiterRoutePath => Path.Combine(Dump.Dir, "waiter-routes-v1.bin");
-        static string ChefRoutePath => Path.Combine(Dump.Dir, "chef-routes-v1.bin");
+        string WaiterRoutePath => Path.Combine(TrainingRoot, "waiter-routes-v1.bin");
+        string ChefRoutePath => Path.Combine(TrainingRoot, "chef-routes-v1.bin");
         sealed class RouteTurn
         {
             public BotAgent Agent;

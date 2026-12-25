@@ -38,6 +38,7 @@ namespace ChefBot
         {
             base.Initialise();
             Instance = this;
+            LoadTrainingView();
             playerQ = GetEntityQuery(typeof(CPlayer));
             customerQ = GetEntityQuery(typeof(CCustomer), typeof(CPosition));
             doorQ = GetEntityQuery(typeof(SQueueMarker), typeof(CPatience));
@@ -113,8 +114,8 @@ namespace ChefBot
                 HandleControlKeys(kb);
                 if (kb.f9Key.wasPressedThisFrame) Dump.KitchenDump(EntityManager, ServiceHistoryDump());
                 if (kb.f10Key.wasPressedThisFrame)
-                    trainingView = trainingView == TrainingView.Compact ? TrainingView.Details
-                        : trainingView == TrainingView.Details ? TrainingView.Hidden : TrainingView.Compact;
+                    SetTrainingView(trainingView == TrainingView.Compact ? TrainingView.Details
+                        : trainingView == TrainingView.Details ? TrainingView.Hidden : TrainingView.Compact);
             }
 
             if (!enabled)
@@ -276,7 +277,9 @@ namespace ChefBot
             if (historyDay && a.Role == BotRole.Server) ObserveDutyWait();
             if (!a.Brain.MoveNext()) a.Brain = null;
             // Grab, interact and turn-to-face also set movement, outside the path follower.
-            if (a.Body.MoveWorld.sqrMagnitude > 0 && nav.TileCount > 0)
+            bool wanted = a.Body.MoveWorld.sqrMagnitude > 0 || a.Status == "Blocked by traffic";
+            if (nav.TileCount > 0 && WedgeEscape(a, wanted, out var escape)) a.Body.MoveWorld = escape;
+            else if (a.Body.MoveWorld.sqrMagnitude > 0 && nav.TileCount > 0)
                 a.Body.MoveWorld = nav.SafeMotion(MyPos, a.Body.MoveWorld, walkingCustomers, UsesServiceNavigation, CleanerWasteNavigation || ServerWashNavigation);
             Send(a.Body.ToInputState());
         }

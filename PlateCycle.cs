@@ -84,23 +84,8 @@ namespace ChefBot
             var load = EntityManager.GetComponentData<CItemProvider>(e);
             if (load.Available <= 0 || load.Maximum <= 0) return false;
             if (load.Available >= load.Maximum) return true;
-            DishwasherStock(washer, out int ready, out int outstanding);
-            bool moreDirty = DishwasherHasMoreDirty(washer);
-            if (historyDay && LearnsDishWork)
-                return washerBatches.ShouldStart(e.Index, load.Available, load.Maximum, ready, outstanding, moreDirty, washerClock);
-            return PlatePolicy.StartDishwasher(load.Available, load.Maximum, ready, outstanding, moreDirty);
+            return WashDecision(washer, load);
         }
-        bool DishwasherHasMoreDirty(Appl washer)
-        {
-            // Other machines' loads and dishes underneath meals cannot be collected now.
-            if (Appls.Any(a => a.E != washer.E && !BulkWasher(a) && !a.IsSink && !a.IsBin
-                && (a.HeldId == 0 || dirtyIds.Contains(a.HeldId))
-                && DishAvailable(a) && LiveDishSource(a.E))) return true;
-            // A colleague already bringing a dish can still improve the batch.
-            return agents.Any(bot => !bot.RemoveMe && EntityManager.Exists(bot.Me)
-                && dirtyIds.Contains(ItemId(HeldBy(bot.Me))));
-        }
-
         void DishwasherStock(Appl washer, out int ready, out int outstanding, bool requireReachable = true)
         {
             var e = washer.E;
@@ -233,7 +218,7 @@ namespace ChefBot
                         if (EntityManager.HasComponent<CIsInactive>(a.E))
                             foreach (var _ in Work(a.E, () => !EntityManager.HasComponent<CIsInactive>(a.E), 2f, () => acted = true)) yield return 0;
                         R = !EntityManager.HasComponent<CIsInactive>(a.E);
-                        if (R) washerBatches.Started(a.E.Index, startingLoad, startingCapacity);
+                        if (R) WashStarted(a.E, startingLoad, startingCapacity);
                         if (R && acted && cleaningOutcomes.TryGetValue(cur.Index, out var startedOutcome)) startedOutcome.Started++;
                         yield break;
                     }

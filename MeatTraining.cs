@@ -10,7 +10,7 @@ namespace ChefBot
     public partial class ChefBotSystem
     {
         readonly TrainingNet meatTraining = new TrainingNet();
-        static string MeatTrainingPath => Path.Combine(Dump.Dir, "rookie-meat-process-v1.bin");
+        string MeatTrainingPath => Path.Combine(TrainingRoot, "rookie-meat-process-v1.bin");
         string meatEvent = "";
         float meatEventAt;
         int lastMeatBot = -1;

@@ -37,6 +37,17 @@ with open(os.environ["RSP"], "w", encoding="utf-8") as response:
                 continue
             seen.add(path)
             print('/reference:"' + windows_path(path) + '"', file=response)
+    models = root / "models" / "steak-day13" / "ChefBot"
+    if not (models / 'ppo15.bin').is_file():
+        raise SystemExit("Missing Workshop seed resources")
+    for path in sorted(models.glob("*.bin*")):
+        if path.name != "order-window-v1.bin" and path.name.endswith((".bin", ".bin.outcomes", ".bin.exploration")):
+            print('/resource:"' + windows_path(path) + '",ChefBot.Seed.' + path.name, file=response)
+    for path in sorted((root / "models" / "workshop" / "menus").glob("*.bin")):
+        print('/resource:"' + windows_path(path) + '",ChefBot.Seed.Menu.' + path.name, file=response)
+    jobs = root / "models" / "jobs" / "jobs-v1.bin"
+    for path in sorted(jobs.parent.glob("*.bin")):
+        print('/resource:"' + windows_path(path) + '",ChefBot.Seed.' + path.name, file=response)
     for path in sorted(root.glob("*.cs")):
         print('"' + windows_path(path) + '"', file=response)
 PYTHON

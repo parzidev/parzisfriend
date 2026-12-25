@@ -91,6 +91,11 @@ namespace ChefBot
         }
         void SampleServiceHistory()
         {
+            if (HasSingleton<SPracticeMode>())
+            {
+                historyDay = false;
+                return;
+            }
             SampleRoutePause();
             SamplePlating();
             SamplePrepSequence();
@@ -118,6 +123,7 @@ namespace ChefBot
             }
             float elapsed = Math.Min(.25f, Math.Max(0f, Now - historyAt)); historyAt = Now;
             SampleHobs(elapsed);
+            ObserveDemand();
             ObserveOrderWindow(elapsed);
             if (historyDay && enabled && !Time.IsPaused) ObserveDishwasherBatches(elapsed);
             if (historyDay)
@@ -145,6 +151,7 @@ namespace ChefBot
             + PrepSequenceDump()
             + PlatingDump()
             + HobsDump()
+            + JobsDump() + WashDump() + ReserveDump()
             + MachinesDump()
             + $"ORDER_WINDOW updates={orderWindow.Updates} last={windowLast}\n";
     }

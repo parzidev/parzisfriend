@@ -12,7 +12,7 @@ namespace ChefBot
         // The dedicated washer learns separately so adding a bot cannot
         // overwrite the waiter's experience or change its overlay.
         readonly TrainingNet washPriority = new TrainingNet();
-        static string WashPriorityPath => Path.Combine(Dump.Dir, "rookie-washer-v1.bin");
+        string WashPriorityPath => Path.Combine(TrainingRoot, "rookie-washer-v1.bin");
 
         int DishesOnTable(Appl table)
         {

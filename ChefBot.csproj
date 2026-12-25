@@ -28,6 +28,10 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Remove="tests/**/*.cs" />
+    <EmbeddedResource Include="models/steak-day13/ChefBot/*.bin;models/steak-day13/ChefBot/*.bin.outcomes;models/steak-day13/ChefBot/*.bin.exploration" Exclude="models/steak-day13/ChefBot/order-window-v1.bin" LogicalName="ChefBot.Seed.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="models/jobs/jobs-v1.bin" LogicalName="ChefBot.Seed.jobs-v1.bin" Condition="Exists('models/jobs/jobs-v1.bin')" />
+    <EmbeddedResource Include="models/jobs/washer-start-v1.bin" LogicalName="ChefBot.Seed.washer-start-v1.bin" Condition="Exists('models/jobs/washer-start-v1.bin')" />
+    <EmbeddedResource Include="models/workshop/menus/*.bin" LogicalName="ChefBot.Seed.Menu.%(Filename)%(Extension)" />
   </ItemGroup>
   <Target Name="CopyToMods" AfterTargets="Build">
     <MakeDir Directories="$(ModOut)" />

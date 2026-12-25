@@ -75,7 +75,7 @@ namespace ChefBot
             }
         }
         readonly Dictionary<int, HobBatch> hobBatches = new Dictionary<int, HobBatch>();
-        static string HobPath => Path.Combine(Dump.Dir, "parallel-hobs-v1.bin");
+        string HobPath => Path.Combine(TrainingRoot, "parallel-hobs-v1.bin");
         string hobLast = "none", hobWideLast = "none", hobPlateLast = "none", hobPlateSafety = "none";
         int hobSaved, hobOverlap, hobCanceled, hobFailed;
         sealed class HobBatch
@@ -301,10 +301,12 @@ namespace ChefBot
             // Finish existing cooked portions before committing another raw pair.
             if (Appls.Any(a => a.HasHolder && !a.IsTable && Reachable(a) && !Reserved.Contains(a.E)
                 && !IsReturnCounter(a) && !ClaimedByOther(MealStockClaim(a.E))
-                && live.Any(o => MealMatches(o, HeldBy(a.E))
+                // A finished plate waiting on a pass is done, even if another guest wants the same
+                // steak with a side. Counting it as half-made kept the other hobs empty.
+                && (live.Any(o => MealMatches(o, HeldBy(a.E)))
                     ? !IsServiceCounter(a) || (ServerOnDuty() && !WaiterCanReach(a))
-                    : PartialSteakSource(a, o)
-                        || (MeatDecision.Steak(HeldIdOf(a.E)) && o.Comps != null && o.Comps.Contains(HeldIdOf(a.E))))))
+                    : live.Any(o => PartialSteakSource(a, o)
+                        || (MeatDecision.Steak(HeldIdOf(a.E)) && o.Comps != null && o.Comps.Contains(HeldIdOf(a.E)))))))
                 yield break;
             var available = HobSupply();
             MissingSteaks(ServerOrderPriority(live), available, out targets, out selectedOrders);

@@ -98,14 +98,25 @@ namespace ChefBot
                 var next = new Vector3(me.x + move.x * 0.15f, 0, me.z + move.y * 0.15f);
                 if (IsOutside(next) || (!allowKitchen && !IsKitchen(me) && IsKitchen(next) && Walkable(Cell(next)))) return Vector2.zero;
             }
+            // Never lean into a guest, but slide past: stopping dead between two seated
+            // guests left a bot standing there for the rest of the day.
+            float full = move.magnitude;
+            for (int pass = 0; pass < 2; pass++)
+                foreach (var customer in customers)
+                {
+                    var toward = new Vector2(customer.x - me.x, customer.z - me.z);
+                    float distance = toward.magnitude;
+                    if (distance >= 0.9f || distance < 0.001f || Vector2.Dot(toward, move) <= 0.04f) continue;
+                    toward /= distance;
+                    move -= toward * Vector2.Dot(toward, move);
+                }
+            if (move.magnitude < full * 0.2f) return Vector2.zero;
             foreach (var customer in customers)
             {
-                float dx = customer.x - me.x, dz = customer.z - me.z;
-                // Allow retreat and lateral movement, never keep leaning into a guest.
-                if (dx * dx + dz * dz < 0.81f && dx * move.x + dz * move.y > 0.04f)
-                    return Vector2.zero;
+                var toward = new Vector2(customer.x - me.x, customer.z - me.z);
+                if (toward.sqrMagnitude < 0.81f && Vector2.Dot(toward, move) > 0.04f) return Vector2.zero;
             }
-            return move;
+            return move.normalized * full;
         }
 
         public void Rebuild(DynamicBuffer<CLayoutRoomTile> buf, Func<Vector3, bool> blocked,

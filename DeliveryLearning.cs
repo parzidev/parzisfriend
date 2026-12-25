@@ -22,7 +22,7 @@ namespace ChefBot
             deliverySkipLogAt = clock;
             Log("delivery deferred reason=" + reason);
         }
-        string DeliveryFile => Path.Combine(Dump.Dir, "delivery-edges-v1.bin");
+        string DeliveryFile => Path.Combine(TrainingRoot, "delivery-edges-v1.bin");
         string DeliveryKey(Appl table, Vector2Int edge) => RouteLayout() + "|" + Nav.Cell(table.Pos).x + "," + Nav.Cell(table.Pos).y + "|" + edge.x + "," + edge.y;
 
         bool DeliveryDayActive => enabled && historyDay && !Time.IsPaused && HasSingleton<SIsDayTime>()

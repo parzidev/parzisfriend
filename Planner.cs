@@ -9,7 +9,7 @@ using UnityEngine;
 
 namespace ChefBot
 {
-    public enum NK { Fetch, Pickup, Process, Compose, Split, Depleted, Frozen, Drain }
+    public enum NK { Fetch, Pickup, Process, Compose, Split, Depleted, Frozen, Drain, Await }
 
     /// <summary>One node of a recipe tree: "how do I get item X".</summary>
     public class Node
@@ -298,6 +298,7 @@ namespace ChefBot
         // Exact alternatives are distinct (rare must not match medium). Only wrapper
         // transformations preserve the customer's ingredient choice.
         HashSet<int> orderWanted;
+        List<int> orderTokens;   // the same request with repeats kept
         bool OrderMember(int member, int wanted)
         {
             if (member == wanted) return true;
@@ -312,8 +313,11 @@ namespace ChefBot
             solved = false;
             if (TryFrozenOrder(o, out var frozen)) return frozen;
             if (TryPartialSteakOrder(o, out var partial)) return partial;
-            orderWanted = new HashSet<int>(o.Comps ?? new List<int>());
-            if (o.ExtraId != 0) orderWanted.Add(o.ExtraId);
+            if (Data.TryGet<Item>(o.ItemId, out var asked) && asked.SatisfiedBy != null && asked.SatisfiedBy.Count > 0)
+                return PlanFlavour(o, asked);
+            orderTokens = new List<int>(o.Comps ?? new List<int>());
+            if (o.ExtraId != 0 && !orderTokens.Contains(o.ExtraId)) orderTokens.Add(o.ExtraId);
+            orderWanted = new HashSet<int>(orderTokens);
             try
             {
                 var root = Clone(Plan(o.ItemId, new HashSet<int>(), 0));
@@ -330,15 +334,15 @@ namespace ChefBot
                     {
                         // Side recipes have their own ingredient choices. Do not carry the
                         // main's requested doneness/toppings or cached leaves into them.
-                        var mainWanted = orderWanted;
+                        var mainWanted = orderWanted; var mainTokens = orderTokens;
                         Node side;
                         try
                         {
-                            orderWanted = null;
+                            orderWanted = null; orderTokens = null;
                             solved = false;
                             side = Plan(sid, new HashSet<int>(), 0);
                         }
-                        finally { orderWanted = mainWanted; solved = false; }
+                        finally { orderWanted = mainWanted; orderTokens = mainTokens; solved = false; }
                         if (side == null) return null;
                         root.Parts.Add(Clone(side));
                         root.Cost += side.Cost;
@@ -348,10 +352,44 @@ namespace ChefBot
             }
             finally
             {
-                orderWanted = null;
+                orderWanted = null; orderTokens = null;
                 banToppings.Clear();
                 solved = false;
             }
+        }
+
+        // "Chocolate" is ordered as a flavour: any unlocked cake that contains it will do.
+        Node PlanFlavour(Order o, Item asked)
+        {
+            Node best = null;
+            var needs = (asked.NeedsIngredients ?? new List<Item>()).Select(i => i.ID).ToList();
+            foreach (var cake in asked.SatisfiedBy)
+            {
+                var plan = PlanOrder(new Order { ItemId = cake.ID, TablePos = o.TablePos, Group = o.Group, Comps = needs, Sides = o.Sides });
+                if (plan != null && (best == null || plan.Cost < best.Cost)) best = plan;
+            }
+            return best;
+        }
+
+        // A plain example of each dish for the cookbook, when it only exists as a customer's choice.
+        Node PlanExample(Item item)
+        {
+            var comps = new List<int>();
+            if (item is ItemGroup g)
+                foreach (var set in g.DerivedSets ?? new List<ItemGroup.ItemSet>())
+                    if (!set.OrderingOnly) comps.AddRange(set.Items.Take(Mathf.Max(set.Min, set.IsMandatory ? 1 : 0)).Select(i => i.ID));
+            return PlanOrder(new Order { ItemId = item.ID, Comps = comps });
+        }
+
+        static List<RecipeOrder.Slot> Slots(ItemGroup g) => (g.DerivedSets ?? new List<ItemGroup.ItemSet>()).Where(x => !x.OrderingOnly)
+            .Select(x => new RecipeOrder.Slot { Need = Mathf.Max(x.Min, x.IsMandatory ? 1 : 0), Max = x.Max, Members = x.Items.Select(m => m.ID).ToList() }).ToList();
+
+        // Two trays can share an id and still hold different toppings or flavours.
+        bool ContentsFit(Entity held, Node made)
+        {
+            while (made != null && made.Kind == NK.Process) made = made.Child;
+            return made == null || made.Kind != NK.Compose || !Data.TryGet<ItemGroup>(made.Item, out var g)
+                || RecipeOrder.ContentsFit(Slots(g), made.Parts.Select(p => p.Item).ToList(), FrozenComponents(held), OrderMember);
         }
 
         /// <summary>
@@ -360,38 +398,44 @@ namespace ChefBot
         /// </summary>
         void OrderParts(ItemGroup g, Node node)
         {
-            var plain = node.Parts.Where(p => p.Kind != NK.Split).ToList();
-            var splits = node.Parts.Where(p => p.Kind == NK.Split).ToList();
-            if (plain.Count < 3) return;
+            if (node.Parts.Count < 3) return;
             ItemGroupData gd;
             try { gd = GameData.Main.ItemSetView.GetGroupData(g.ID); } catch { return; }
-            var order = new List<Node>();
-            var used = new bool[plain.Count];
-            bool Search()
+            bool Valid(List<Node> order) => GameData.Main.ItemSetView.IsGroupSatisfied(gd,
+                new ItemList(order.Select(o => o.Item).ToList())) != Satisfaction.Impossible;
+            List<Node> Arrange(List<Node> parts, List<Node> after)
             {
-                if (order.Count == plain.Count) return true;
-                for (int i = 0; i < plain.Count; i++)
+                var order = new List<Node>();
+                var used = new bool[parts.Count];
+                bool Search()
                 {
-                    if (used[i] || (order.Count == 0 && i != 0)) continue;
-                    order.Add(plain[i]); used[i] = true;
-                    bool ok = true;
-                    if (order.Count >= 2)
+                    if (order.Count == parts.Count)
                     {
-                        var il = new ItemList(order.Select(o => o.Item).ToList());
-                        ok = GameData.Main.ItemSetView.IsGroupSatisfied(gd, il) != Satisfaction.Impossible;
+                        // slices added at the end have to be accepted too
+                        for (int n = 1; n <= after.Count; n++) if (!Valid(order.Concat(after.Take(n)).ToList())) return false;
+                        return true;
                     }
-                    if (ok && Search()) return true;
-                    order.RemoveAt(order.Count - 1); used[i] = false;
+                    for (int i = 0; i < parts.Count; i++)
+                    {
+                        if (used[i] || (order.Count == 0 && i != 0)) continue;
+                        order.Add(parts[i]); used[i] = true;
+                        if ((order.Count < 2 || Valid(order)) && Search()) return true;
+                        order.RemoveAt(order.Count - 1); used[i] = false;
+                    }
+                    return false;
                 }
-                return false;
+                return Search() ? order.Concat(after).ToList() : null;
             }
-            if (Search())
+            var plain = node.Parts.Where(p => p.Kind != NK.Split).ToList();
+            var splits = node.Parts.Where(p => p.Kind == NK.Split).ToList();
+            // Portions normally go on last. A plated roast needs its slice before the sauces.
+            var arranged = Arrange(plain, splits) ?? (splits.Count > 0 ? Arrange(node.Parts.ToList(), new List<Node>()) : null);
+            if (arranged != null)
             {
                 node.Parts.Clear();
-                node.Parts.AddRange(order);
-                node.Parts.AddRange(splits);
+                node.Parts.AddRange(arranged);
             }
-            else Log("warning: no valid merge order found for " + Dump.Name(g.ID));
+            else if (plain.Count >= 3) Log("warning: no valid merge order found for " + Dump.Name(g.ID));
         }
 
         /// <summary>Everything that ends up inside item X's recipe (including the wrapped/cooked variants).</summary>
@@ -454,7 +498,7 @@ namespace ChefBot
                     foreach (var mi in d.UnlocksMenuItems)
                     {
                         if (mi.Item == null) continue;
-                        var n = Plan(mi.Item.ID, new HashSet<int>(), 0);
+                        var n = Plan(mi.Item.ID, new HashSet<int>(), 0) ?? PlanExample(mi.Item);
                         sb.AppendLine("=== " + d.name + " -> " + mi.Item.name + " (" + mi.Phase + ")");
                         if (n == null)
                         {

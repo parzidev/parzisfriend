@@ -73,6 +73,10 @@ namespace ChefBot
             Check(batchPolicy.Choose("batch", options, estimates, 1, 0) == "machine", "four reachable plates make batch useful initially");
             Check(DishPolicy.StationPrior(true, 0, 4, 3, 12, 1, 4.5f, 9.5f, 10) >
                 DishPolicy.StationPrior(false, 0, 1, 3, 12, 1, 3.5f, 7.5f, 5), "actual map compares repeated collection for sink and machine equally");
+            Check(DishPolicy.StationPrior(true, 0, 4, 3, 11, 4, 6.4f, 9.9f, 18) >
+                DishPolicy.StationPrior(false, 0, 1, 3, 11, 4, 5.5f, 9.9f, 3.5f), "an unattended machine beats standing at a fast sink with ample stock");
+            Check(DishPolicy.StationPrior(true, 0, 4, 3, 0, 4, 6.4f, 9.9f, 18) <
+                DishPolicy.StationPrior(false, 0, 1, 3, 0, 4, 5.5f, 9.9f, 3.5f), "the fast sink still wins while plates have run out");
             Check(DishPolicy.StationPrior(true, 3, 4, 0, 4, 1, 1, 1, 10) >
                 DishPolicy.StationPrior(true, 0, 4, 0, 4, 1, 1, 1, 10), "existing load improves batch cost");
             Check(DishPolicy.StationPrior(true, 0, 4, 3, 0, 1, 1, 1, 10) <

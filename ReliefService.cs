@@ -53,6 +53,17 @@ namespace ChefBot
                         foreach (var step in Go(table.E, timeout: 1.2f)) yield return step;
                         if (!R) break;
                     }
+                    // The game picks the drop target after movement. A waiter still sliding between two
+                    // tables can release the plate onto the neighbour, so stand still on the right aim first.
+                    var stood = MyPos;
+                    for (int frame = 0, steady = 0; frame < 20 && steady < 3 && MyHeld() == item; frame++)
+                    {
+                        body.Grab = false;
+                        body.MoveWorld = FaceMatches(table.E) ? UnityEngine.Vector2.zero : ContactDirection(table.E) * .5f;
+                        yield return 0;
+                        steady = (MyPos - stood).sqrMagnitude < .0004f && FaceMatches(table.E) ? steady + 1 : 0;
+                        stood = MyPos;
+                    }
                     // Stop on the first hand/holder change: another press could retrieve the served plate.
                     for (int frame = 0; frame < 3; frame++)
                     {
@@ -70,7 +81,24 @@ namespace ChefBot
                 }
             }
             finally { body.Grab = false; body.MoveWorld = UnityEngine.Vector2.zero; }
+            if (MyHeld() == Entity.Null && HeldBy(table.E) != item)
+                foreach (var step in TakeBackMisplacedMeal(table, item)) yield return step;
             R = MyHeld() == Entity.Null;
+        }
+
+        // A plate that landed on a table nobody ordered it for is picked up again at once.
+        IEnumerable<int> TakeBackMisplacedMeal(Appl intended, Entity item)
+        {
+            for (int frame = 0; frame < 3; frame++) yield return 0;
+            Snapshot();
+            var wrong = EntityManager.Exists(item)
+                ? Appls.FirstOrDefault(a => a.IsTable && a.E != intended.E && HeldBy(a.E) == item) : null;
+            if (wrong == null || OpenMeals().Any(o => TacoTableFor(wrong, o.Group) && MealMatches(o, item))) yield break;
+            Log("serve misplaced item=" + item.Index + " intended=" + intended.E.Index + " landed=" + wrong.E.Index + " at=" + MyPos.ToString("F1"));
+            foreach (var step in Go(wrong.E, timeout: 2f)) yield return step;
+            if (R && MyHeld() == Entity.Null && HeldBy(wrong.E) == item)
+                foreach (var step in Grab(wrong.E)) yield return step;
+            Log("serve take back item=" + item.Index + " ok=" + (MyHeld() == item));
         }
 
         // Only after the normal dish cycle finds no work. Never prompt a new order or change roles.

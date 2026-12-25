@@ -11,7 +11,7 @@ namespace ChefBot
         readonly TrainingNet rareReserveTraining = new TrainingNet();
         readonly RareReservePolicy rareReservePolicy = new RareReservePolicy();
         bool rareReserveLoaded;
-        static string RareReservePath => Path.Combine(Dump.Dir, "rare-reserve-real-v1.bin");
+        string RareReservePath => Path.Combine(TrainingRoot, "rare-reserve-real-v1.bin");
 
         void BeginRareReserveDay()
         {

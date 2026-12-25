@@ -774,6 +774,8 @@ namespace ChefBot
             }
             if (cookOnly && !waitingOnSomething && !automaticTacos)
             {
+                foreach (var step in MealReserve()) yield return step;
+                if (R || MyHeld() != Entity.Null) yield break;
                 foreach (var step in RareReserve()) yield return step;
                 if (R || MyHeld() != Entity.Null) yield break;
             }

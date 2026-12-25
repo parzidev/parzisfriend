@@ -32,7 +32,7 @@ namespace ChefBot
         readonly System.Random mealDecisionRandom = new System.Random();
         readonly Dictionary<Entity, MealTimingTurn> mealTimingTurns = new Dictionary<Entity, MealTimingTurn>();
         readonly Dictionary<int, Entity> heldMealGroups = new Dictionary<int, Entity>();
-        static string MealTimingPath => Path.Combine(Dump.Dir, "rookie-meal-timing-v1.bin");
+        string MealTimingPath => Path.Combine(TrainingRoot, "rookie-meal-timing-v1.bin");
         sealed class MealTimingTurn
         {
             public float At;

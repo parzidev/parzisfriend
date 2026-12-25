@@ -7,7 +7,7 @@ namespace ChefBot
     public partial class ChefBotSystem
     {
         readonly MachinePolicy machines = new MachinePolicy();
-        static string MachinePath => Path.Combine(Dump.Dir, "rookie-machines-v1.bin");
+        string MachinePath => Path.Combine(TrainingRoot, "rookie-machines-v1.bin");
         string lastMachine = "none";
         void ObserveMachine(int source, int process, int appliance, bool success, float seconds)
         {

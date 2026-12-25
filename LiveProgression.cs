@@ -11,13 +11,19 @@ namespace ChefBot
     public partial class ChefBotSystem
     {
         string LiveCampaignSeed => LiveFile(livePlan[0]);
+        // Every starting world keeps its own progress and network; late.world keeps the original names.
+        static string LiveCampaignName(string name,string extension)
+        {
+            string world=livePlan==null || livePlan.Length==0 ? "late" : Path.GetFileNameWithoutExtension(livePlan[0]);
+            return name+(world=="late" ? "" : "-"+world)+extension;
+        }
         static string LiveFingerprint(byte[] bytes)
         {
             using(var hash=SHA256.Create())return Convert.ToBase64String(hash.ComputeHash(bytes));
         }
         string LiveCampaignLoadPath()
         {
-            string pointer=LiveFile("campaign-checkpoint");
+            string pointer=LiveFile(LiveCampaignName("campaign-checkpoint",""));
             if(!File.Exists(pointer))return LiveCampaignSeed;
             string[] lines=File.ReadAllLines(pointer);
             if(lines.Length!=4 || lines[0]!=LiveFingerprint(File.ReadAllBytes(LiveCampaignSeed)))
@@ -51,10 +57,10 @@ namespace ChefBot
                 if(liveDay<0 || liveDay>14)throw new InvalidOperationException("unexpected campaign prep counter "+liveDay);
                 // Retain the earned day-start bytes across retries; prep purchases and
                 // retry-dependent decisions must never replace the recovery point.
-                if(File.Exists(LiveFile("campaign-checkpoint")))
+                if(File.Exists(LiveFile(LiveCampaignName("campaign-checkpoint",""))))
                 {
                     LiveCampaignLoadPath(); // Validate source and committed bytes.
-                    var saved=File.ReadAllLines(LiveFile("campaign-checkpoint"));
+                    var saved=File.ReadAllLines(LiveFile(LiveCampaignName("campaign-checkpoint","")));
                     int savedDay=int.Parse(saved[1]);
                     if(savedDay==liveDay)return true;
                     if(savedDay+1!=liveDay)throw new InvalidOperationException("campaign day skipped or regressed");
@@ -69,9 +75,9 @@ namespace ChefBot
                 if(bytes==null || bytes.Length==0)throw new IOException("campaign bytes unavailable");
                 string name="campaign-day-"+liveDay+"-"+DateTime.UtcNow.Ticks+".world";
                 File.WriteAllBytes(LiveFile(name),bytes);
-                string tmp=LiveFile("campaign-checkpoint.tmp");
+                string tmp=LiveFile(LiveCampaignName("campaign-checkpoint",".tmp"));
                 File.WriteAllLines(tmp,new[]{LiveFingerprint(File.ReadAllBytes(LiveCampaignSeed)),liveDay.ToString(),name,LiveFingerprint(bytes)});
-                string pointer=LiveFile("campaign-checkpoint");
+                string pointer=LiveFile(LiveCampaignName("campaign-checkpoint",""));
                 if(File.Exists(pointer))File.Replace(tmp,pointer,null);else File.Move(tmp,pointer);
                 LiveLog("earned checkpoint prep-counter="+liveDay+" next-service-day="+(liveDay+1)+" file="+name);
                 return true;

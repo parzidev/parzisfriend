@@ -14,7 +14,7 @@ namespace ChefBot
         readonly Dictionary<int, PlatingJob> platingJobs = new Dictionary<int, PlatingJob>();
         int platingSaved;
         string platingLast = "none";
-        static string PlatingPath => Path.Combine(Dump.Dir, "plating-v1.bin");
+        string PlatingPath => Path.Combine(TrainingRoot, "plating-v1.bin");
         sealed class PlatingJob
         {
             public Node Root;

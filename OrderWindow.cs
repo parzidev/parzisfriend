@@ -10,7 +10,7 @@ namespace ChefBot
     public partial class ChefBotSystem
     {
         readonly TrainingNet orderWindow = new TrainingNet();
-        static string OrderWindowPath => Path.Combine(Dump.Dir, "order-window-v2.bin");
+        string OrderWindowPath => Path.Combine(TrainingRoot, "order-window-v2.bin");
         sealed class WindowTrial
         {
             internal Entity First, Second;

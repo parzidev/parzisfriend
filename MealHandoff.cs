@@ -37,7 +37,10 @@ namespace ChefBot
         {
             if (item == Entity.Null || !EntityManager.Exists(item) || !EntityManager.HasComponent<CItem>(item)) return false;
             var value = EntityManager.GetComponentData<CItem>(item);
-            if (value.ID != order.ItemId) return false;
+            if (value.ID != order.ItemId)
+                return (order.Sides == null || order.Sides.Count == 0) && Data.TryGet<KitchenData.Item>(order.ItemId, out var flavour)
+                    && flavour.SatisfiedBy != null && flavour.SatisfiedBy.Any(i => i.ID == value.ID)
+                    && (flavour.NeedsIngredients ?? new List<KitchenData.Item>()).All(i => FrozenComponents(item).Contains(i.ID));
             if (FrozenRecipe.IsFrozen(order.ItemId))
                 return (order.Sides == null || order.Sides.Count == 0)
                     && FrozenRecipe.TryParts(order.ItemId, order.Comps, order.ExtraId, out var parts)
@@ -145,6 +148,8 @@ namespace ChefBot
                 allocated[i] = ready;
                 plan.Supply(MealVariant(orders[i]));
             }
+            foreach (var step in CookAhead(orders, allocated)) yield return step;
+            if (R) yield break;
             var sequence = PrepSequenceOrder(orders, allocated);
             // Keep the service order between tables. Within a table, send an
             // existing plate or finish its cooked steak before fetching more raw.
@@ -167,6 +172,7 @@ namespace ChefBot
                     allocated.TryGetValue(i, out var meal) ? (waitingForPass.Contains(meal) ? 0 : 2)
                     : Appls.Any(a => PartialSteakSource(a, orders[i]))
                         || (orders[i].Comps != null && orders[i].Comps.Any(cooked.Contains)) ? 1 : 2)).ToList();
+            if (jobFirst >= 0) sequence = new[] { jobFirst }.Concat(sequence.Where(i => i != jobFirst)).ToList();
             foreach (int orderIndex in sequence)
             {
                 var order = orders[orderIndex];
@@ -278,6 +284,7 @@ namespace ChefBot
                 }
                 finally
                 {
+                    if (handedOff) JobReward(cur.Index, .25f);
                     FinishPlating(handedOff);
                     FinishCookPass(cookTurn, handedOff);
                     FinishPrepSequence(order, handedOff ? HeldBy(pass.E) : Entity.Null);

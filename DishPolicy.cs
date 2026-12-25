@@ -42,8 +42,10 @@ namespace ChefBot
             float first = travelSeconds + cycleSeconds;
             // Compare the same collection workload: a sink also requires trips for
             // subsequent plates. Only its processing time repeats for every plate.
+            // A machine runs unattended: its cycle costs only what outlasts collecting the
+            // next load. A sink holds the worker for every plate.
             float perPlate = (travelSeconds + collectSeconds * collections) / count
-                + (batch ? cycleSeconds / count : cycleSeconds);
+                + (batch ? Math.Max(0, cycleSeconds - collectSeconds * count) / count : cycleSeconds);
             return .7f / (1 + Math.Max(0, urgent ? first : perPlate) / 4f);
         }
         float Value(string key)
