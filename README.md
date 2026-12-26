@@ -6,7 +6,7 @@
 
 ## Yerel öğrenme
 
-Bu kaynak sürümünde başlangıç modelleri DLL içindedir. Oyunu kuran bilgisayar her restoranın ağırlıklarını `ChefBot/learning` altında ayrı tutar. PPO, sonuçlanan servislerde doğrulanmış kararlardan öğrenir. Öğrenme için sunucu veya ayrı model indirmesi gerekmez.
+Bu kaynak sürümünde başlangıç modelleri DLL içindedir. Oyunu kuran bilgisayar her restoranın ağırlıklarını `ChefBot/learning` altında ayrı tutar. PPO, sonuçlanan servislerde doğrulanmış kararlardan öğrenir. Öğrenme için sunucu veya ayrı model indirmesi gerekmez. F1 menüsündeki “Öğrenme: Kapalı” düğmesi öğrenmeyi durdurur, botlar bildikleriyle oynamaya devam eder.
 
 Botlar gündelik işlerde de deneyip ölçer: dar koridorda kim yol verecek, tencere pişerken beklemeli mi, son malzeme ocaktaki tencereye mi atılmalı, tabak lavaboya mı makineye mi gitmeli. Geçen süre ve yanan yemek ceza olarak yazılır, hızlı çıkan yol daha sık seçilir. Bu genel tecrübe yeni açılan restorana azaltılmış ağırlıkla taşınır. Raf boşsa tencere alınmaması gibi oyun kuralları ve bekleme sınırları kodda sabittir.
 

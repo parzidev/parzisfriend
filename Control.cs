@@ -269,6 +269,14 @@ namespace ChefBot
             });
         }
         public void UiClearMarks() { cfg.Outputs.Clear(); cfg.Stash.Clear(); cfg.Save(); Status = "All counter marks cleared"; }
+        public void UiSetLearning(bool on)
+        {
+            if (cfg.Learning == on) return;
+            // Keep what was learned up to this moment.
+            if (!on && LearningSwitch.On && historyDay) { SaveTraining(false); SaveDemand(); }
+            cfg.Learning = on; cfg.Save(); LearningSwitch.On = liveAuto || on;
+            Log("LEARN switched " + (on ? "on" : "off"));
+        }
         public void UiToggleFallback() { cfg.OutputFallback = !cfg.OutputFallback; cfg.Save(); }
         public void UiSelectEntry(int i) { MapData.SelectedEntry = i; mapAt = 0; }
         public void UiCount(int i, int d) { if (i < 0 || i >= EditList.Count) return; EditList[i].Count = Mathf.Clamp(EditList[i].Count + d, 1, 20); cfg.Save(); }

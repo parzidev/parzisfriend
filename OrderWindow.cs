@@ -221,7 +221,7 @@ namespace ChefBot
             windowLast = t.Summary + " admitted=" + t.Admitted + " min=" + t.FirstMin.ToString("F2") + "/"
                 + t.SecondMin.ToString("F2") + " reward=" + reward.ToString("F2");
             Log("ORDER_WINDOW outcome=" + outcome + " " + windowLast);
-            try { Directory.CreateDirectory(Dump.Dir); orderWindow.Save(OrderWindowPath); }
+            if (LearningSwitch.On) try { Directory.CreateDirectory(Dump.Dir); orderWindow.Save(OrderWindowPath); }
             catch (Exception e) { Log("order window save: " + e.Message); }
         }
     }

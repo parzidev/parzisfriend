@@ -20,6 +20,7 @@ namespace ChefBot
         }
         void SaveMachines()
         {
+            if (!LearningSwitch.On) return;
             if (machines.Updates == 0) return;
             try { Directory.CreateDirectory(Dump.Dir); machines.Save(MachinePath); }
             catch (Exception ex) { Debug.LogWarning("[parzisfriend] machine save: " + ex.Message); }

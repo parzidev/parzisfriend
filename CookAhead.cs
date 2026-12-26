@@ -451,7 +451,7 @@ namespace ChefBot
             if (policy == null || options.Count == 1) action = JobPolicy.Rule(options);
             else
             {
-                bool learn = LiveLearningActive;
+                bool learn = LiveLearningActive && LearningSwitch.On;
                 var step = policy.Choose(JobPolicy.Features(options, kitchen), learn ? dutyRandom.NextDouble() : -1); action = step.Action;
                 if (learn)
                 {
@@ -480,6 +480,7 @@ namespace ChefBot
         }
         void FinishJobDay(bool won)
         {
+            if (!LearningSwitch.On) { ResetJobDay(); return; }
             int decisions = 0;
             foreach (var trace in jobTraces.Values)
             {

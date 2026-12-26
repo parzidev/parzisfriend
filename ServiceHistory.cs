@@ -91,6 +91,7 @@ namespace ChefBot
         }
         void SampleServiceHistory()
         {
+            LearningSwitch.On = liveAuto || cfg.Learning;
             if (HasSingleton<SPracticeMode>())
             {
                 historyDay = false;

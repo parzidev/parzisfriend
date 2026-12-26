@@ -364,6 +364,7 @@ namespace ChefBot
         }
         public bool Observe(float predicted, float[] features, float elapsed, bool success)
         {
+            if (!LearningSwitch.On) return false;
             if (features == null || (features.Length != FeatureCount && features.Length != LegacyFeatureCount) || !(elapsed >= .05f && elapsed <= 600)
                 || !(predicted > 0) || float.IsInfinity(predicted)) return false;
             float target = elapsed + (success ? 0 : 60);
@@ -447,7 +448,7 @@ namespace ChefBot
             var serial = p.Arms[0]; var parallel = p.Arms[1];
             int total = Total(p);
             bool available = total >= parallel.AvoidUntil;
-            if (explore && available)
+            if (LearningSwitch.On && explore && available)
             {
                 if (parallel.Count < 2 && parallel.Count < serial.Count) return true;
                 if (serial.Count < 2) return false;
@@ -458,6 +459,7 @@ namespace ChefBot
 
         public bool Observe(string context, bool parallel, float seconds, bool success, float spent = 0, float handling = 0)
         {
+            if (!LearningSwitch.On) return false;
             if (!Valid(context) || !Duration(seconds) || !(spent >= 0 && spent <= 1) || !(handling >= 0 && handling <= 60)) return false;
             if (!data.TryGetValue(context, out var p))
             {

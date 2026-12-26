@@ -35,6 +35,7 @@ namespace ChefBot
     public class ChefConfig
     {
         public bool CookOnly = true;               // old setting, only read for upgrading old files
+        public bool Learning = true;               // false: the bots play with what they know, nothing is learned or saved
         public int MaxPlayers = 8;                 // game default is 4
         public bool BotsCountAsPlayers = false;    // false: bots do not raise customers per day / difficulty
         public List<BotSpec> Bots = new List<BotSpec> { new BotSpec { Role = BotRole.Cook }, new BotSpec { Role = BotRole.Server } };
@@ -162,6 +163,7 @@ namespace ChefBot
                         continue;
                     }
                     if (line.StartsWith("bots_count_as_players", StringComparison.OrdinalIgnoreCase)) { cfg.BotsCountAsPlayers = line.EndsWith("true", StringComparison.OrdinalIgnoreCase); continue; }
+                    if (line.StartsWith("learning", StringComparison.OrdinalIgnoreCase)) { cfg.Learning = !line.EndsWith("false", StringComparison.OrdinalIgnoreCase); continue; }
                     if (line.StartsWith("mop_floors", StringComparison.OrdinalIgnoreCase)) { cfg.MopFloors = !line.EndsWith("false", StringComparison.OrdinalIgnoreCase); continue; }
                     if (line.StartsWith("empty_bins", StringComparison.OrdinalIgnoreCase)) { cfg.EmptyBins = !line.EndsWith("false", StringComparison.OrdinalIgnoreCase); continue; }
                     if (line.StartsWith("use_knife", StringComparison.OrdinalIgnoreCase)) { cfg.UseKnife = !line.EndsWith("false", StringComparison.OrdinalIgnoreCase); continue; }
@@ -250,6 +252,8 @@ namespace ChefBot
             sb.AppendLine("max_players = " + MaxPlayers);
             sb.AppendLine("# bots_count_as_players = false : bots do NOT raise the customers per day (or the other player-count scaling).");
             sb.AppendLine("bots_count_as_players = " + (BotsCountAsPlayers ? "true" : "false"));
+            sb.AppendLine("# learning = false : the bots play with what they already know; nothing new is learned or saved (less work for a slow PC).");
+            sb.AppendLine("learning = " + (Learning ? "true" : "false"));
             sb.AppendLine("# output_fallback = false : if all counters you marked as OUTPUT are full the bots wait; true = use any free counter.");
             sb.AppendLine("output_fallback = " + (OutputFallback ? "true" : "false"));
             sb.AppendLine("# use_tray = true : the dishwasher picks up a tray from a Tray Stand (if you have one) and carries 2 dirty plates per trip.");

@@ -8,6 +8,9 @@ namespace ChefBot
         static readonly Dictionary<string, string[]> Rows = new Dictionary<string, string[]>
         {
             { "Eğitim paneli", new [] { "Training panel", "Suivi de l’apprentissage", "Lernanzeige", "Panel de aprendizaje", "学習パネル", "Panel treningu", "Painel de treino", "Панель обучения", "训练面板", "訓練面板", "학습 패널", "Eğitim paneli" } },
+            { "Öğrenme", new [] { "Learning", "Apprentissage", "Lernen", "Aprendizaje", "学習", "Uczenie się", "Aprendizado", "Обучение", "学习", "學習", "학습", "Öğrenme" } },
+            { "Açık", new [] { "On", "Activé", "An", "Activado", "オン", "Włączone", "Ligado", "Вкл.", "开启", "開啟", "켜짐", "Açık" } },
+            { "Kapalı", new [] { "Off", "Désactivé", "Aus", "Desactivado", "オフ", "Wyłączone", "Desligado", "Выкл.", "关闭", "關閉", "꺼짐", "Kapalı" } },
             { "Gizli", new [] { "Hidden", "Masqué", "Aus", "Oculto", "非表示", "Ukryty", "Oculto", "Скрыто", "隐藏", "隱藏", "숨김", "Gizli" } },
             { "Görünür", new [] { "Visible", "Visible", "Sichtbar", "Visible", "表示", "Widoczny", "Visível", "Показано", "显示", "顯示", "표시", "Görünür" } },
             { "Durdur  F8", new [] { "Stop F8", "Arrêter F8", "Stopp F8", "Parar F8", "停止 F8", "Stop F8", "Parar F8", "Стоп F8", "停止 F8", "停止 F8", "중지 F8", "Durdur  F8" } },

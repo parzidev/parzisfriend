@@ -18,7 +18,7 @@ namespace ChefBot
         internal string Choose(string state, string[] legal, double explore, double sample)
         {
             if (legal.Length == 0) return null;
-            if (explore < .12) return legal[Math.Min(legal.Length - 1, (int)(sample * legal.Length))];
+            if (LearningSwitch.On && explore < .12) return legal[Math.Min(legal.Length - 1, (int)(sample * legal.Length))];
             float best = legal.Max(a => Value(Key(state, a)));
             var ties = legal.Where(a => Math.Abs(Value(Key(state, a)) - best) < .00001f).ToArray();
             return ties[Math.Min(ties.Length - 1, (int)(sample * ties.Length))];
@@ -74,6 +74,7 @@ namespace ChefBot
         }
         internal void Observe(int agent, float reward, double now)
         {
+            if (!LearningSwitch.On) return;
             if (!traces.TryGetValue(agent, out var list)) return;
             for (int i = list.Count - 1; i >= 0; i--)
             {
@@ -104,6 +105,7 @@ namespace ChefBot
         // A completed floor episode has its own outcome, not the plate-recovery eligibility trace.
         internal void Complete(string state, string action, float reward)
         {
+            if (!LearningSwitch.On) return;
             string key = Key(state, action);
             values[key] = Value(key) + .18f * (reward - Value(key));
             Updates++; Dirty = true;

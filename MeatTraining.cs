@@ -101,7 +101,7 @@ namespace ChefBot
             CaptureServiceDecision(message);
             Log(message);
             // Keep a failed trial even if the restaurant closes before night.
-            try { Directory.CreateDirectory(Dump.Dir); meatTraining.Save(MeatTrainingPath); }
+            if (LearningSwitch.On) try { Directory.CreateDirectory(Dump.Dir); meatTraining.Save(MeatTrainingPath); }
             catch (Exception ex) { Log("meat training save: " + ex.Message); }
         }
 

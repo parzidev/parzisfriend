@@ -33,7 +33,7 @@ namespace ChefBot
                 float score = baseScores[i] + Score(source, process, applianceIds[i]);
                 if (score > value) { value = score; best = i; }
             }
-            if (best < 0 || !explore || Updates % 8 != 0) return best;
+            if (best < 0 || !explore || !LearningSwitch.On || Updates % 8 != 0) return best;
             int novel = -1;
             for (int i = 0; i < baseScores.Length; i++)
                 if (!float.IsNaN(baseScores[i]) && !float.IsInfinity(baseScores[i])
@@ -43,6 +43,7 @@ namespace ChefBot
         }
         public void Observe(int source, int process, int appliance, bool success, float seconds)
         {
+            if (!LearningSwitch.On) return;
             if (float.IsNaN(seconds) || float.IsInfinity(seconds) || seconds < 0 || seconds > 240f) return;
             string key = Key(source, process, appliance);
             if (!samples.TryGetValue(key, out var s))

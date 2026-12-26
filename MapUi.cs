@@ -278,7 +278,7 @@ namespace ChefBot
             string[] tabs = { UiText.T("Ekip"), UiText.T("Tarifler"), UiText.T("Tezgâhlar") };
             for (int i = 0; i < tabs.Length; i++) if (Button(new Rect(x + i * w / 3, y, w / 3 - 3, 30), tabs[i], tab == i)) { tab = i; panelScroll = Vector2.zero; }
             y += 46;
-            float contentHeight = tab == 0 ? 201 + sys.Agents.Count * 130 + sys.Agents.Count(ag => ag.Role == BotRole.Dishwasher) * 30 : tab == 1 ? 152 + sys.Agents.Count * 30 + sys.EditList.Count * 32 + (sys.EditList.Count == 0 ? 32 : 0) + (MapData.SelectedEntry >= 0 && MapData.SelectedEntry < sys.EditList.Count ? MapData.ToppingChoices.Count * 30 : 0) + MapData.AddCandidates.Count * 30 + MapData.SearchResults.Count * 30 : 160 + MapData.Products.Count * 30;
+            float contentHeight = tab == 0 ? 272 + sys.Agents.Count * 130 + sys.Agents.Count(ag => ag.Role == BotRole.Dishwasher) * 30 : tab == 1 ? 152 + sys.Agents.Count * 30 + sys.EditList.Count * 32 + (sys.EditList.Count == 0 ? 32 : 0) + (MapData.SelectedEntry >= 0 && MapData.SelectedEntry < sys.EditList.Count ? MapData.ToppingChoices.Count * 30 : 0) + MapData.AddCandidates.Count * 30 + MapData.SearchResults.Count * 30 : 160 + MapData.Products.Count * 30;
             Rect viewport = new Rect(x, y, w, panel.yMax - y);
             panelScroll = GUI.BeginScrollView(viewport, panelScroll, new Rect(0, 0, w - 18, contentHeight));
             float a = 0, cw = w - 22;
@@ -292,6 +292,11 @@ namespace ChefBot
                     sys.SetTrainingView(ChefBotSystem.TrainingView.Visible);
                 if (Button(new Rect(half, a, half - 3, 28), UiText.T("Gizli"), mode == ChefBotSystem.TrainingView.Hidden))
                     sys.SetTrainingView(ChefBotSystem.TrainingView.Hidden);
+                a += 44;
+                GUI.Label(new Rect(0, a, cw, 24), UiText.T("Öğrenme"), left);
+                a += 27;
+                if (Button(new Rect(0, a, half - 3, 28), UiText.T("Açık"), sys.Cfg.Learning)) sys.UiSetLearning(true);
+                if (Button(new Rect(half, a, half - 3, 28), UiText.T("Kapalı"), !sys.Cfg.Learning)) sys.UiSetLearning(false);
                 a += 44;
                 for (int i = 0; i < sys.Agents.Count; i++)
                 {

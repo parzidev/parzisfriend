@@ -153,6 +153,7 @@ namespace ChefBot
         }
         void SaveDemand()
         {
+            if (!LearningSwitch.On) return;
             try { Directory.CreateDirectory(TrainingRoot); Demand().Save(DemandPath); Later().Save(LaterPath); }
             catch (Exception ex) { LiveLog("RESERVE demand not saved: " + ex.Message); }
         }

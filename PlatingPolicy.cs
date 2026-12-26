@@ -49,7 +49,7 @@ namespace ChefBot
             }
             // Long detours receive only sparse trials. Warm-up is restricted to
             // nearby counters and tied sample counts prefer the shortest trip.
-            if (explore && Valid(context) && least != null)
+            if (LearningSwitch.On && explore && Valid(context) && least != null)
             {
                 if (total > 0 && total % 16 == 0) return least;
                 string safe = null;
@@ -80,6 +80,7 @@ namespace ChefBot
 
         public bool Observe(string context, string first, float seconds, bool success)
         {
+            if (!LearningSwitch.On) return false;
             if (!Valid(context) || !Valid(first) || !Duration(seconds) || seconds > 600f) return false;
             float outcome = success ? seconds : seconds + Math.Max(12f, Math.Min(20f, seconds));
             string key = Key(context, first);

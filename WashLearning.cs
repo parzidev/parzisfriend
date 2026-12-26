@@ -60,7 +60,7 @@ namespace ChefBot
             if (policy == null) ep.Action = WashStart.Rule(view);
             else
             {
-                bool learn = LiveLearningActive && ledger != null;
+                bool learn = LiveLearningActive && LearningSwitch.On && ledger != null;
                 var step = policy.Choose(WashStart.Features(view), learn ? dutyRandom.NextDouble() : -1);
                 ep.Action = step.Action;
                 if (learn) { SettleWash(ep); ep.Steps.Add(step); }
@@ -93,6 +93,7 @@ namespace ChefBot
         }
         void FinishWashDay(bool won)
         {
+            if (!LearningSwitch.On) { ResetWashDay(); return; }
             int decisions = 0;
             foreach (var ep in washEpisodes.Values)
             {

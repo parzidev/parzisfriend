@@ -41,13 +41,14 @@ namespace ChefBot
             // Three balanced warm-up observations per action, then at most one
             // exploratory decision per sixteen completed observations. Rushes
             // always use the best observed action, or original order when cold.
-            if (explore && Valid(context) && least != null &&
+            if (LearningSwitch.On && explore && Valid(context) && least != null &&
                 (minimum < 3 || total % 16 == 0)) return least;
             return best ?? fallback;
         }
 
         public bool Observe(string context, string first, float seconds)
         {
+            if (!LearningSwitch.On) return false;
             if (!Valid(context) || !Valid(first) || !Duration(seconds)) return false;
             string key = Key(context, first);
             if (!data.TryGetValue(key, out var sample))

@@ -88,7 +88,7 @@ namespace ChefBot
         {
             if (walk.Count == 0) return null;
             var keys = walk.Keys.OrderBy(k => k, StringComparer.Ordinal).ToList();
-            if (explore < .08) return keys[Math.Min(keys.Count - 1, (int)(sample * keys.Count))];
+            if (LearningSwitch.On && explore < .08) return keys[Math.Min(keys.Count - 1, (int)(sample * keys.Count))];
             return keys.OrderBy(k => walk[k] + 2f * ParkCost(k)).First();
         }
         internal void Waited(float seconds) { WaitSeconds += .2f * (Math.Max(0, Math.Min(30, seconds)) - WaitSeconds); Dirty = true; }

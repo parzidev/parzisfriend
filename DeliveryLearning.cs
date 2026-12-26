@@ -87,6 +87,7 @@ namespace ChefBot
         }
         void ObserveDelivery(Appl table, Vector2Int edge, float seconds, bool delivered)
         {
+            if (!LearningSwitch.On) return;
             deliveryPolicy.Observe(DeliveryKey(table, edge), seconds, delivered);
             Log("delivery learned cell=" + edge + " delivered=" + delivered + " seconds=" + seconds.ToString("F1"));
             try { deliveryPolicy.Save(DeliveryFile); } catch (Exception e) { Log("delivery save " + e.Message); }

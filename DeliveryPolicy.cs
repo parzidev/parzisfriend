@@ -18,6 +18,7 @@ namespace ChefBot
         }
         public void Observe(string key, float seconds, bool delivered)
         {
+            if (!LearningSwitch.On) return;
             if (string.IsNullOrEmpty(key) || float.IsNaN(seconds) || float.IsInfinity(seconds) || seconds < 0 || seconds > 120) return;
             if (!samples.TryGetValue(key, out var s))
             {

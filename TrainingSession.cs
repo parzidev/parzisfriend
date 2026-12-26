@@ -34,6 +34,7 @@ namespace ChefBot
         string DutyMemoryDump() => dutyMemory.Summary;
         void SaveDutyMemory()
         {
+            if (!LearningSwitch.On) return;
             if (dutyMemory.Updates == 0) return;
             try { Directory.CreateDirectory(Dump.Dir); dutyMemory.Save(DutyMemoryPath); }
             catch (Exception ex) { Debug.LogWarning("[parzisfriend] duty memory save: " + ex.Message); }
@@ -141,6 +142,7 @@ namespace ChefBot
                 trainingDelays.Clear();
             }
             SaveDishLearning(terminal);
+            if (!LearningSwitch.On) return;
             if (waiterRoutes.Updates == 0 && chefRoutes.Updates == 0 && training.Events == 0 && washPriority.Events == 0 && cookTraining.Events == 0 && mealTiming.Events == 0 && meatTraining.Events == 0) return;
             try
             {

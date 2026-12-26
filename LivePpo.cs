@@ -75,6 +75,7 @@ namespace ChefBot
         }
         void LivePpoConfirmed(int role, float[] state, int action, float? reward = null)
         {
+            if (!LearningSwitch.On) return;
             if (!livePpoActive || ledger == null || ledger.Closed || role < 0 || role >= 8 || state == null) return;
             if (!ledger.Started && role != 7) return;
             if (reward.HasValue && (float.IsNaN(reward.Value) || float.IsInfinity(reward.Value))) return;
@@ -96,6 +97,7 @@ namespace ChefBot
         }
         void LivePpoFinish(bool won)
         {
+            if (!LearningSwitch.On) return;
             if (!livePpoActive || livePpoChoices.Count == 0) return;
             CollectLivePpoProgress();
             livePpoChoices.Sort((a, b) => a.Order.CompareTo(b.Order));

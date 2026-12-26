@@ -61,6 +61,7 @@ namespace ChefBot
         }
         void Score(TrainingNet net, Trial trial, float now)
         {
+            if (!LearningSwitch.On) { trial.Scored = true; return; }
             // Both alternatives use measured latency to their next real useful event.
             // Bounded evidence: unresolved/old choices remain neutral.
             float delay=now-trial.At;

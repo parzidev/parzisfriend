@@ -75,6 +75,7 @@ namespace ChefBot
         void ResetManners() { messTries.Clear(); messBadUntil.Clear(); motions.Clear(); wayAsks.Clear(); wayTrials.Clear(); parkedPlates.Clear(); washerDebt.Clear(); counterUseAt = 0; dayLost = 0; dayDirt = 0; dirtAt = 0; dirtCells.Clear(); floorTrials.Clear(); }
         void SaveManners()
         {
+            if (!LearningSwitch.On) return;
             if (manners == null || !manners.Dirty) return;
             try { manners.Save(MannersPath); } catch (Exception ex) { Log("MANNERS save failed: " + ex.Message); }
         }

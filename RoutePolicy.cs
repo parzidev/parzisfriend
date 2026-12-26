@@ -44,6 +44,7 @@ namespace ChefBot
         }
         public bool Observe(string layout, string role, string approach, int steps, float seconds, bool reached, float alternative = float.NaN, float onward = 0)
         {
+            if (!LearningSwitch.On) return false;
             if (steps <= 0 || steps > 10000 || !Finite(seconds) || seconds < .05f || seconds > 120f
                 || string.IsNullOrEmpty(layout) || string.IsNullOrEmpty(role) || string.IsNullOrEmpty(approach)) return false;
             float pace = Pace(layout, role);
@@ -61,6 +62,7 @@ namespace ChefBot
         // actual-walk count remain when there is no enclosing target observation.
         public bool ObservePace(string layout, string role, int steps, float seconds)
         {
+            if (!LearningSwitch.On) return false;
             if (steps <= 0 || steps > 10000 || !Finite(seconds) || seconds < .05f || seconds > 120f
                 || string.IsNullOrEmpty(layout) || string.IsNullOrEmpty(role)) return false;
             Update(paces, Scope(layout, role), Clamp(seconds / steps, .1f, .8f), InitialPace);
@@ -72,6 +74,7 @@ namespace ChefBot
         public bool Compare(string layout, string role, string path, int steps, float seconds,
             float expected, float alternative, bool reached = true)
         {
+            if (!LearningSwitch.On) return false;
             if (steps <= 0 || !Finite(seconds) || seconds < .05f || seconds > 120f
                 || !Finite(expected) || !Finite(alternative) || expected < 0 || alternative < 0) return false;
             float error = seconds - expected;
@@ -86,6 +89,7 @@ namespace ChefBot
             => delays.TryGetValue(Key(layout, role, "edge:" + edge), out var sample) ? Math.Max(0, sample.Value) : 0;
         public void ObserveEdge(string layout, string role, string edge, bool clear)
         {
+            if (!LearningSwitch.On) return;
             string key = Key(layout, role, "edge:" + edge);
             if (clear && !delays.ContainsKey(key)) return;
             // A measured blockage affects every candidate sharing this directed edge.

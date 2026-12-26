@@ -24,6 +24,7 @@ namespace ChefBot
 
         internal void Observe(string context, string way, double seconds, bool ok)
         {
+            if (!LearningSwitch.On && !context.StartsWith("step:", StringComparison.Ordinal)) return;
             if (double.IsNaN(seconds) || double.IsInfinity(seconds) || seconds < 0) return;
             if (!all.TryGetValue(context, out var ways)) all[context] = ways = new Dictionary<string, Way>();
             foreach (var old in ways.Values) { old.N *= Keep; old.Sum *= Keep; old.Square *= Keep; old.Good *= Keep; old.GoodTime *= Keep; }
@@ -35,6 +36,7 @@ namespace ChefBot
         // Something that came out later: this way was part of what went wrong. No new try, only a worse result for the old one.
         internal void Blame(string context, string way, double cost)
         {
+            if (!LearningSwitch.On) return;
             if (double.IsNaN(cost) || double.IsInfinity(cost) || cost <= 0) return;
             var w = Find(context, way); if (w == null || w.N <= 0) { Observe(context, way, cost, true); return; }
             double old = w.Sum / w.N; w.Sum += cost; w.Square += 2 * old * cost + cost * cost;
@@ -48,6 +50,7 @@ namespace ChefBot
         internal int Choose(string context, IList<string> ways, IList<double> prior, double curiosity = 1)
         {
             if (ways.Count < 2) return 0;
+            if (!LearningSwitch.On) curiosity = 0;
             double total = ways.Sum(x => Tries(context, x)), spread = curiosity * Spread(context); int best = 0; double low = double.MaxValue;
             for (int i = 0; i < ways.Count; i++)
             {
@@ -59,6 +62,7 @@ namespace ChefBot
         // Both ways are cheap to try: measure each one before trusting any guess. A way whose results have faded is measured again.
         internal int ChooseMeasured(string context, IList<string> ways, IList<double> prior, double curiosity = 1)
         {
+            if (!LearningSwitch.On) return Choose(context, ways, prior, 0);
             int untried = -1;
             for (int i = 0; i < ways.Count; i++) if (Tries(context, ways[i]) < .5 && (untried < 0 || prior[i] < prior[untried])) untried = i;
             return untried >= 0 ? untried : Choose(context, ways, prior, curiosity);

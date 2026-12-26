@@ -40,6 +40,7 @@ namespace ChefBot
         }
         void LearnFromLoss()
         {
+            if (!LearningSwitch.On) { lossSeen = true; pastChoices.Clear(); prepTrial = null; waitTrials.Clear(); return; }
             lossSeen = true; var said = new List<string>();
             foreach (var p in pastChoices)
             {
@@ -71,6 +72,7 @@ namespace ChefBot
         }
         void SaveMethods()
         {
+            if (!LearningSwitch.On) return;
             if (methods == null || methodsRoot != TrainingRoot) return;
             try { Directory.CreateDirectory(TrainingRoot); methods.Save(MethodsPath); } catch (Exception ex) { Log("METHOD save failed: " + ex.Message); }
         }

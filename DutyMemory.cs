@@ -61,7 +61,7 @@ namespace ChefBot
                 if (best < 0 || Estimate(context, mask, a, networkValues) > Estimate(context, mask, best, networkValues)) best = a;
             }
             double epsilon = (highRisk ? .002 : .02) / (1 + count / 16.0);
-            if (Competition(mask) && exploreRoll < epsilon)
+            if (LearningSwitch.On && Competition(mask) && exploreRoll < epsilon)
             {
                 var candidates = new List<int>();
                 float bestValue = Estimate(context, mask, best, networkValues);
@@ -73,6 +73,7 @@ namespace ChefBot
         }
         public bool Observe(int context, int mask, int action, float reward)
         {
+            if (!LearningSwitch.On) return false;
             if (context < 0 || context > 255 || !Competition(mask) || action < 0 || action > 3 || (mask & (1 << action)) == 0
                 || float.IsNaN(reward) || float.IsInfinity(reward) || reward < -1 || reward > 1) return false;
             int key = Key(context, mask, action);

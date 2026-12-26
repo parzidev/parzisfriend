@@ -166,7 +166,7 @@ namespace ChefBot
                 count++; if (best < 0 || y[a] > y[best]) best = a;
             }
             double epsilon = .05 + .30 / (1 + Updates / 200.0);
-            if (exploreRoll < epsilon)
+            if (LearningSwitch.On && exploreRoll < epsilon)
             {
                 int index = (int)(choiceRoll * count);
                 for (int a = 0; a < 4; a++) if ((allowedMask & (1 << a)) != 0 && index-- == 0) { best = a; break; }
@@ -176,6 +176,7 @@ namespace ChefBot
         }
         public void LearnChoice(int bot, float[] state, int action, float reward)
         {
+            if (!LearningSwitch.On) return;
             var x = State(state); ValidateAction(action);
             if (!Finite(reward)) throw new ArgumentException("Reward must be finite.", "reward");
             // The supplied reward belongs to this choice; there is no delayed transition.
@@ -185,6 +186,7 @@ namespace ChefBot
         }
         public void ShowEvent(float[] inputs, int action, int points)
         {
+            if (!LearningSwitch.On) return;
             Preview(inputs, action);
             long total = (long)Points + points;
             LastReward = points; Points = (int)Math.Max(int.MinValue, Math.Min(int.MaxValue, total));
@@ -192,6 +194,7 @@ namespace ChefBot
         }
         public void Observe(int bot, float[] inputs, int action, int points)
         {
+            if (!LearningSwitch.On) return;
             var x = State(inputs); ValidateAction(action);
             long total = (long)Points + points;
             LastReward = points; Points = (int)Math.Max(int.MinValue, Math.Min(int.MaxValue, total));
@@ -205,7 +208,7 @@ namespace ChefBot
         }
         public void EndDay()
         {
-            foreach (var item in pending) Train(item.Value, item.Value.Reward);
+            if (LearningSwitch.On) foreach (var item in pending) Train(item.Value, item.Value.Reward);
             pending.Clear(); Refresh();
         }
         public void StartDay()
