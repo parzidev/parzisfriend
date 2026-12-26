@@ -208,7 +208,7 @@ namespace ChefBot
         }
         internal static string BotName(BotAgent ag)
         {
-            if (!string.IsNullOrWhiteSpace(ag.Spec.Name)) return ag.Spec.Name.Trim();
+            if (ag.GivenName != "") return ag.GivenName;
             return (ag.Role == BotRole.Cook ? UiText.T("Aşçı") : ag.Role == BotRole.Server ? UiText.T("Servis") : ag.Role == BotRole.Dishwasher ? (ag.Spec.CleanFloorsOnly ? UiText.T("Temizlik") : UiText.T("Bulaşık")) : UiText.T("Tümü")) + " " + (ag.Index + 1);
         }
 

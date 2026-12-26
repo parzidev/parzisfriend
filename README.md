@@ -1,4 +1,4 @@
-# parzisfriend
+# Parzi's Friend
 
 [PlateUp! için yerel bot modu](https://parzi.dev/plateup/). Her bot bir oyuncu yuvası kullanır. Botları oyunu kuran bilgisayar yönetir.
 

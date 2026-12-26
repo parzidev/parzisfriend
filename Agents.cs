@@ -18,7 +18,9 @@ namespace ChefBot
         public BotSpec Spec = new BotSpec();
         public BotRole Role { get { return Spec.Role; } set { Spec.Role = value; } }
         public bool AppearanceApplied;
-        public string DisplayName { get { return string.IsNullOrWhiteSpace(Spec.Name) ? RoleLabel(Spec.Role) + " " + (Index + 1) : Spec.Name.Trim(); } }
+        // The first bot is Parzi, the friend everyone gets with the mod, until the player types another name.
+        public string GivenName => !string.IsNullOrWhiteSpace(Spec.Name) ? Spec.Name.Trim() : Index == 0 ? "Parzi" : "";
+        public string DisplayName => GivenName != "" ? GivenName : RoleLabel(Spec.Role) + " " + (Index + 1);
         public Body Body = new Body();
         public IEnumerator<int> Brain;
         public Entity Me;
@@ -90,6 +92,7 @@ namespace ChefBot
 
         BotAgent NewAgent(BotSpec spec)
         {
+            if (!enabled && agents.Count == 0) agentCounter = 0;   // a new team starts with Parzi again
             var a = new BotAgent { Index = agentCounter, UserId = BotUserId + (agentCounter % 60), Spec = spec, JoinStart = Now };
             agentCounter++;
             agents.Add(a);
