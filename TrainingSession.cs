@@ -42,6 +42,7 @@ namespace ChefBot
 
         void StartTrainingDay()
         {
+            dayMethods = Methods().Copy();
             if (!trainingLoaded)
             {
                 training.Load(TrainingPath);
@@ -72,7 +73,7 @@ namespace ChefBot
             mealTimingTurns.Clear();
             mealSignal = default;
             signalGroup = Unity.Entities.Entity.Null;
-            heldMealGroups.Clear();
+            heldMealGroups.Clear(); leftToWaiter.Clear(); keptPlates.Clear(); helpFor.Clear(); helpAgain.Clear(); partRetry.Clear(); partsLookAt = 0;
             mealTimingObservedAt = Now;
             cookTraining.StartDay();
             meatTraining.StartDay();

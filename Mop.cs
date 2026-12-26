@@ -15,6 +15,7 @@ namespace ChefBot
         float mopDisabledUntil;
         readonly Dictionary<Entity, float> messBadUntil = new Dictionary<Entity, float>();
 
+        readonly Dictionary<Entity, int> messTries = new Dictionary<Entity, int>();   // a spot that keeps being interrupted is left alone longer
         readonly HashSet<int> dishwasherFloorTrips = new HashSet<int>();
         readonly Dictionary<int, int> dishwasherCycleWaits = new Dictionary<int, int>();
         readonly HashSet<int> kitchenFloorTrips = new HashSet<int>();   // cleaning trips that may enter the kitchen
@@ -80,15 +81,16 @@ namespace ChefBot
                     Claim(key);
                     try
                     {
-                        foreach (var step in DoMop(mess))
+                        foreach (var step in LiveCleanMess(mess))
                         {
                             if (Now >= nextCheck)
                             {
                                 Snapshot(); nextCheck = Now + .3f;
                                 interruptReason = CycleFloorStopReason();
-                                interrupted = interruptReason != null;
+                                // One plate cycle is shorter than a round: finish it, the plates are clean already.
+                                interrupted = interruptReason != null && !(HoldsMop() && interruptReason == "machine-finished" && !PlatesUrgent());
                             }
-                            if (interrupted || Now >= deadline) break;
+                            if (interrupted || Now >= deadline + (HoldsMop() ? 20 : 0)) break;
                             yield return step;
                         }
                         cleaned = MessGone(mess);
@@ -159,9 +161,20 @@ namespace ChefBot
 
         int HoldsMopFn() { return HoldsMop() ? 1 : 0; }
 
+        // Guests can close the way to the bucket for a long time. A counter in the kitchen will do, unless the cook needs them all.
+        Entity MopCounter()
+        {
+            var free = InnerCounters(); if (free.Count < 3) return Entity.Null;
+            return free.Select(a => new { a.E, Steps = CookWalkSteps(a) }).Where(a => a.Steps >= 0).OrderBy(a => a.Steps).Select(a => a.E).FirstOrDefault();
+        }
         Appl FindMopStand()
         {
             var ids = MopIds();
+            if (IsLearningDishwasher)
+            {
+                var left = Appls.FirstOrDefault(a => IsStash(a) && ids.Contains(a.HeldId) && !Reserved.Contains(a.E) && MopReachable(a));
+                if (left != null) return left;
+            }
             foreach (var a in Appls)
                 if (a.IsProvider && ids.Contains(a.Prov.ProvidedItem != 0 ? a.Prov.ProvidedItem : a.Prov.DefaultProvidedItem) && (a.Prov.Available > 0 || ids.Contains(a.HeldId)) && MopReachable(a))
                     return a;
@@ -217,7 +230,7 @@ namespace ChefBot
         {
             if (a.IsTable) return false;
             var cells = new HashSet<Vector2Int>(nav.StandingCells(a.Pos));
-            if (IsLearningDishwasher && KitchenFloorTrip) return WalkTo(cells, ServerTraffic(), true);
+            if (IsLearningDishwasher) return WalkTo(cells, ServerTraffic(), true);   // free to walk through both rooms
             return !nav.IsKitchen(a.Pos) && nav.ServicePath(MyPos, cells, false, ServerTraffic()) != null;
         }
 
@@ -269,6 +282,21 @@ namespace ChefBot
             finally { Release(key); }
         }
 
+        // Every stain a round with the mop would pass.
+        List<(float x, float z)> RoundSpots(Entity first)
+        {
+            var spots = new List<(float x, float z)>();
+            using (var q = EntityManager.CreateEntityQuery(typeof(CMess), typeof(CPosition)))
+            using (var ents = q.ToEntityArray(Allocator.TempJob))
+                foreach (var e in ents)
+                {
+                    var p = PosOf(e); bool inKitchen = nav.IsKitchen(p);
+                    if (e != first && (DriesAlone(e) || ClaimedByOther("mess:" + e.Index) || !nav.Walkable(Nav.Cell(p)) || (inKitchen ? !IsLearningDishwasher : !nav.IsDining(p)))) continue;
+                    spots.Add((p.x, p.z));
+                }
+            return spots;
+        }
+
         /// <summary>Clean one mess, by hand or with the mop: whichever has cost less time in this part of the restaurant.</summary>
         IEnumerable<int> DoMop(Entity mess)
         {
@@ -282,23 +310,33 @@ namespace ChefBot
                 Snapshot();
                 var stand = !equipped && Now >= mopDisabledUntil && MyHeld() == Entity.Null && CurrentTool() == Entity.Null ? FindMopStand() : null;
                 bool mop = (equipped || stand != null) && MopReaches(mess, kitchen), hand = !equipped && HandReaches(mess, kitchen);
-                string context = "stain:" + (kitchen ? "kitchen" : "dining"); var ways = new[] { "hand", "mop" };
+                var round = equipped ? new List<(float x, float z)>() : RoundSpots(mess);
+                string context = "stain:" + (kitchen ? "kitchen" : "dining") + (round.Count >= 3 ? ":many" : ""); var ways = new[] { "hand", "round" };
                 float back = 0;
                 if (mop && hand)
                 {
-                    float direct = Vector3.Distance(MyPos, pos) / 3f, fetch = Vector3.Distance(MyPos, stand.Pos) / 3f; back = Vector3.Distance(stand.Pos, pos) / 3f;
-                    var prior = Methods().OnSameLevel(context, ways, new List<double> { direct + 3, fetch + 2 * back + 1 });
-                    mop = ways[Methods().Choose(context, ways, prior, .5)] == "mop";
+                    float direct = Vector3.Distance(MyPos, pos) / 3f; back = Vector3.Distance(stand.Pos, pos) / 3f;
+                    float each = WayRules.PerSpot(WayRules.Round((MyPos.x, MyPos.z), (stand.Pos.x, stand.Pos.z), round), round.Count) + 1;
+                    // Each way is measured on its own. Hands that keep being interrupted say nothing against the mop.
+                    mop = ways[Methods().ChooseMeasured(context, ways, new List<double> { direct + 3, each }, .5)] == "round";
+                    Log("FLOOR choice " + (mop ? "round of " + round.Count + " " : "hand ") + string.Join("; ", Methods().Lines(context)));
                 }
+                if (mop && IsLearningDishwasher) kitchenFloorTrips.Add(who);   // the bucket can be on the other side
                 if (!mop && !hand) { messBadUntil[mess] = Now + 3f; yield break; }
                 float began = Now, paused = pausedTotal, lost = dayDirt, worth = MessWorth(mess);
                 foreach (var step in CleanMess(mess, mop, stand, kitchen)) yield return step;
                 bool ok = R; float seconds = Now - began - (pausedTotal - paused);
                 Log("FLOOR " + (mop ? "mop " : "hand ") + (kitchen ? "kitchen " : "dining ") + SpotKey(pos) + " worth=" + worth.ToString("F1") + "s/min seconds=" + seconds.ToString("F1") + " cleaned=" + ok);
-                if (!equipped) floorTrials.Add(new FloorTrial { Context = context, Way = mop ? "mop" : "hand", At = Now, Seconds = seconds + (mop ? back : 0), Lost = lost, Ok = ok });
+                if (!equipped) floorTrials.Add(new FloorTrial { Context = context, Way = mop ? "round" : "hand", At = Now, Seconds = seconds + (mop ? back : 0), Lost = lost, Ok = ok, Owner = who, Spots = ok ? 1 : 0 });
+                else
+                {
+                    // Another stain of the same round.
+                    var t = floorTrials.LastOrDefault(x => x.Owner == who && x.Way == "round");
+                    if (t != null) { t.Seconds += seconds; t.At = Now; if (ok) { t.Ok = true; t.Spots++; } }
+                }
                 R = ok;
             }
-            finally { if (kitchen) kitchenFloorTrips.Remove(who); }
+            finally { kitchenFloorTrips.Remove(who); }
         }
         IEnumerable<int> CleanMess(Entity mess, bool mop, Appl stand, bool kitchen)
         {
@@ -321,13 +359,13 @@ namespace ChefBot
                 // Kitchen.Mop cleans the tool user's current tile without Act.
                 body.Act = false;
                 body.MoveWorld = Vector2.zero;
-                float until = Now + 12f;
+                float until = Now + 12f, held = 0;
                 while (Now < until && HasInteractionPosition(mess) && HoldsMop())
                 {
                     var pos = PosOf(mess);
                     var cell = Nav.Cell(pos);
                     if ((!kitchen && !nav.IsDining(pos)) || !nav.Walkable(cell)) break;
-                    if (kitchen && PassingTeammate() != null) { foreach (var _ in YieldServerTraffic()) yield return 0; continue; }
+                    if (kitchen && PassingTeammate() != null) { if (held > 2.5f) break; float stop = Now; foreach (var _ in YieldServerTraffic()) yield return 0; held += Math.Max(.05f, Now - stop); continue; }
                     if (Nav.Cell(MyPos) == cell)
                     {
                         // The game's deferred entity removal can take another frame.
@@ -335,7 +373,13 @@ namespace ChefBot
                         break;
                     }
                     var path = GoPath(new HashSet<Vector2Int> { cell });
-                    if (path == null || path.Count == 0 || StepHasTraffic(MyPos, path[0])) break;
+                    if (path == null || path.Count == 0 || StepHasTraffic(MyPos, path[0]))
+                    {
+                        // Somebody is working there. The walk to the bucket is already paid, so give it a moment.
+                        if (held > 2.5f) break;
+                        float stop = Now; foreach (var _ in YieldServerTraffic()) yield return 0;
+                        held += Math.Max(.05f, Now - stop); continue;
+                    }
                     foreach (var step in WalkShortStep(path[0], 0.4f))
                     {
                         yield return step;
@@ -345,7 +389,7 @@ namespace ChefBot
                 }
                 R = MessGone(mess);
                 if (R) Status = "Cleaned the floor";
-                else messBadUntil[mess] = Now + 1f;
+                else messBadUntil[mess] = Now + 3f;
                 yield break;
             }
 
@@ -375,13 +419,23 @@ namespace ChefBot
                         break;
                     }
                 }
-                foreach (var _ in Go(mess, 4f)) yield return 0;
+                // The time to get there depends on how far it is: a fixed four seconds sent it off for nothing.
+                var way = GoPath(new HashSet<Vector2Int>(nav.StandingCells(pos)));
+                foreach (var _ in Go(mess, WayRules.WalkLimit(way?.Count ?? 0))) yield return 0;
                 tried.Add(Nav.Cell(MyPos));
                 if (!R) { stopped = "could not get there or face it"; continue; }
-                float t0 = Now;
+                float t0 = Now, aimed = Now;
                 while (Now - t0 < 15f && HasInteractionPosition(mess))
                 {
                     body.MoveWorld = Vector2.zero;
+                    if (AttemptTarget() == mess) aimed = Now;
+                    else if (Now - aimed < .5f && (kitchen || !nav.IsKitchen(MyPos)))
+                    {
+                        // Pushed a little off: turn back to the stain instead of giving the whole trip up.
+                        body.Act = false; var back = TowardsDir(mess);
+                        if (!StepHasTraffic(MyPos, MyPos + new Vector3(back.x, 0, back.y) * .04f)) body.MoveWorld = back * .28f;
+                        yield return 0; continue;
+                    }
                     if (AttemptTarget() != mess || (!kitchen && nav.IsKitchen(MyPos))) { stopped = "aims at " + ApplianceName(AttemptTarget()); break; }
                     // Someone sitting or working beside the spot is no reason to stop; someone who has to get through is.
                     if (CustomerPositions().Any(p => FlatDistance(p, MyPos) < .3f) || (kitchen && PassingTeammate() != null))
@@ -399,7 +453,7 @@ namespace ChefBot
             body.Act = false;
             body.MoveWorld = Vector2.zero;
             R = MessGone(mess);
-            if (!R) { messBadUntil[mess] = Now + 2f; Log(who + ": floor mess will be retried, " + stopped + " at " + MyPos.ToString("F1") + " mess " + (HasInteractionPosition(mess) ? SpotKey(PosOf(mess)) : "?")); }
+            if (!R) { messTries.TryGetValue(mess, out int failed); messTries[mess] = failed + 1; messBadUntil[mess] = Now + Math.Min(30f, 4f * (1 << Math.Min(3, failed))); Log(who + ": floor mess will be retried, " + stopped + " at " + MyPos.ToString("F1") + " mess " + (HasInteractionPosition(mess) ? SpotKey(PosOf(mess)) : "?")); }
             else Status = "Cleaned the floor";
         }
 
@@ -429,7 +483,8 @@ namespace ChefBot
                     Entity spot = Entity.Null;
                     foreach (var a in Appls)
                         if (!tried.Contains(a.E) && a.IsProvider && (a.Prov.ProvidedItem != 0 ? a.Prov.ProvidedItem : a.Prov.DefaultProvidedItem) == tool
-                            && (dining ? MopReachable(a) : Reachable(a))) { spot = a.E; break; }
+                            && (dining ? MopReachable(a) && (!IsLearningDishwasher || CookWalkSteps(a) >= 0) : Reachable(a))) { spot = a.E; break; }
+                    if (spot == Entity.Null && IsLearningDishwasher) spot = MopCounter();
                     if (spot == Entity.Null) spot = dining ? CleanerStash() : FreeStash(MyPos);
                     if (spot == Entity.Null) break;
                     tried.Add(spot);
@@ -438,11 +493,12 @@ namespace ChefBot
                     foreach (var _ in ActUntilChanged(spot, held)) yield return 0;
                     if (HoldsStrayTool()) foreach (var _ in GrabUntilChanged(spot, held)) yield return 0;
                     if (IsFloorCleaner && !HoldsMop()) cleanerMopSpots[cur.Index] = spot;
-                    if (!HoldsStrayTool()) Log((cur != null ? cur.Name : "bot") + " put back " + Dump.Name(tool));
+                    if (!HoldsStrayTool()) Log((cur != null ? cur.Name : "bot") + " put back " + Dump.Name(tool) + " at " + ApplianceName(spot));
                 }
             }
             finally { toolReturns.Remove(who); }
-            if (HoldsStrayTool()) { Log((cur != null ? cur.Name : "bot") + ": could not put the tool down"); mopDisabledUntil = Now + 300f; }
+            if (HoldsStrayTool()) { Log((cur != null ? cur.Name : "bot") + ": could not put the tool down"); mopDisabledUntil = Now + 10f; }
+            else mopDisabledUntil = 0;   // the bucket works again
             R = !HoldsStrayTool();
         }
     }

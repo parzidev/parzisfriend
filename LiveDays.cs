@@ -90,6 +90,7 @@ namespace ChefBot
         {
             if(liveAuto && !LiveCheckLease()) return;
             if(untilDay15 && !LivePpoActive){LiveStop("PPO inactive, no campaign score");return;}
+            if(!won && !lossSeen)LearnFromLoss();
             ledger.SetTime(liveServiceClock);
             var counts=ledger.Updates;
             if(!ledger.Finish(won,!won,HasSingleton<SPracticeMode>(),(t,r)=>{

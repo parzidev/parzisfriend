@@ -168,16 +168,17 @@ namespace ChefBot
             try
             {
                 foreach (var step in DoMop(mess)) yield return step;
-                bool first = R;
+                bool first = R; int failed = first ? 0 : 1; float began = Now;
                 // With the mop in hand the next spot is cheap; dishes still come first.
-                for (int more = 0; first && more < 5 && HoldsMop() && !PlatesUrgent(); more++)
+                for (int more = 0; more < 9 && failed < 3 && HoldsMop() && !PlatesUrgent(); more++)
                 {
-                    Snapshot(); if (DishWorkReady()) break;
+                    Snapshot(); if (DishWorkReady() && Now - began > 12f) break;
                     var next = FindMess(true); if (next == Entity.Null) break;
                     string other = "mess:" + next.Index; Claim(other);
                     try { foreach (var step in DoMop(next)) yield return step; } finally { Release(other); }
-                    if (!R) break;
+                    if (R) first = true; else failed++;
                 }
+                if (HoldsMop()) Log("FLOOR round over");
                 R = first;
             }
             finally { Release(key); dishwasherFloorTrips.Remove(cur.Index); }

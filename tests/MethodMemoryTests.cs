@@ -53,6 +53,12 @@ namespace ChefBot
             var refused = new MethodMemory(); int fills = 0;
             for (int i = 0; i < 20; i++) { int k = refused.ChooseMeasured("p", ways, flat); if (k == 0) fills++; refused.Observe("p", ways[k], 5, k != 0); }
             Check(fills <= 3, "a way the game refuses is dropped: " + fills);
+            var early = new MethodMemory(); early.Observe("old", "a", 10, true); var morning = early.Copy();
+            for (int i = 0; i < 4; i++) { early.Observe("new", "fast", 5, true); early.Observe("new", "slow", 20, true); early.Observe("old", "a", 30, true); early.Observe("one", "do", 2, false); }
+            double kept5 = early.Tries("new", "fast"); int faded = early.KeepEfficient(morning);
+            Check(faded == 2 && early.Tries("new", "fast") == kept5 && early.Tries("new", "slow") < 1 && early.Tries("one", "do") < 1, "an unfinished day keeps the good way and fades the slow one");
+            Check(early.ChooseMeasured("new", new[] { "slow", "fast" }, new double[] { 1, 1 }, 0) == 1, "the slow way is not tried again at once");
+            Check(early.Cost("old", "a", 10) > 15 && morning.Tries("old", "a") == 1, "a known way that got worse is remembered as worse");
             string path = Path.Combine(Path.GetTempPath(), "methods-" + Guid.NewGuid().ToString("N"));
             try
             {
@@ -63,6 +69,14 @@ namespace ChefBot
                 File.WriteAllText(path, "methods1\nx\ta\tNaN\t1\t1\t1\t1"); Check(!MethodMemory.Load(path).Lines("").Any(), "damaged file is ignored");
             }
             finally { File.Delete(path); }
+            // A table was lost right after stock was made: next time the other part of the plate comes first, for any dish.
+            var late = new MethodMemory(); string[] kinds = { "part", "stock" }; double[] hunch = { 20, 0 };
+            for (int i = 0; i < 3; i++) { late.Observe("p", "stock", 30, true); late.Observe("p", "part", 32, true); }
+            Check(late.Choose("p", kinds, hunch, 0) == 1, "stock looked quicker"); double tries = late.Tries("p", "stock");
+            late.Blame("p", "stock", 60 * MethodMemory.Share(5, 90));
+            Check(late.Choose("p", kinds, new double[] { 0, 0 }, 0) == 0 && late.Tries("p", "stock") == tries, "the lost table changes the choice");
+            Check(MethodMemory.Share(90, 90) == 0 && MethodMemory.Share(0, 90) == 1 && MethodMemory.Share(-1, 90) == 0, "only what came shortly before");
+            Check(MethodMemory.Urgency(1) == 1 && MethodMemory.Urgency(0) == 4 && MethodMemory.Urgency(.1f) > MethodMemory.Urgency(.6f), "a guest about to leave weighs more");
             Console.WriteLine("method memory tests passed"); return 0;
         }
     }

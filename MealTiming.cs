@@ -69,7 +69,7 @@ namespace ChefBot
                         var held = HeldBy(agent.Me);
                         if (held != Entity.Null) stock.Add(held);
                     }
-            return MealTimingPolicy.Ready(orders, stock, MealMatches);
+            return PortionsReady(orders, MealTimingPolicy.Ready(orders, stock, MealMatches), some => MealTimingPolicy.Ready(some, stock, MealMatches));
         }
         bool HoldTableMeal(Order order)
         {
@@ -148,7 +148,9 @@ namespace ChefBot
                     turn.AuthorizedRelease = adaptive;
                 }
             }
-            string reason = release ?? "await-full-order";
+            if (release != null && !turn.Started && !turn.ReleaseCommitted && ready >= orders.Count && !ServerCritical(order.Group) && KeepForUrgent(order.Group, orders, fraction))
+            { release = null; turn.AuthorizedRelease = null; turn.ReleaseForced = false; }
+            string reason = release ?? (ready >= orders.Count ? "kept-for-urgent-table" : "await-full-order");
             string decisionLog = "meal timing table=" + order.Group.Index + " needed=" + orders.Count + " ready=" + ready
                 + " slots=" + slots + " passes=" + passCount + " free=" + freePasses + " passMeals=" + passMeals
                 + " decision=" + (release == null ? "hold" : "serve") + " reason=" + reason;
@@ -161,6 +163,29 @@ namespace ChefBot
             if (release != null) return false;
             SignalMeal(order.Group, MealSignal.Phase.Hold, ready);
             return true;
+        }
+
+        // The same plate would complete this table now, but a table with less patience left waits for it too.
+        // Who gets it is measured: a plate given away can cost the other table, a plate kept can cost this one.
+        readonly Dictionary<(Entity, Entity), bool> keptPlates = new Dictionary<(Entity, Entity), bool>();
+        bool KeepForUrgent(Entity group, List<Order> mine, float share)
+        {
+            Order rival = default; float least = share - .1f; int lacks = 0;
+            foreach (var other in OpenMeals().Where(o => o.Group != group && !MealInProgress(o.Group)).GroupBy(o => o.Group))
+            {
+                float left = PatienceShare(other.Key); if (left >= least) continue;
+                var same = other.Where(o => mine.Any(m => m.ItemId == o.ItemId)).ToList(); if (same.Count == 0) continue;
+                if (ReadyTableMeals(same.Concat(mine).ToList()) >= same.Count + mine.Count) continue;   // enough for both
+                rival = same[0]; least = left; lacks = other.Count();
+            }
+            if (rival.Group == Entity.Null) return false;
+            if (keptPlates.TryGetValue((group, rival.Group), out bool keep)) return keep;
+            string context = MealTimingPolicy.PlateContext(least, lacks); var ways = new[] { "keep", "give" };
+            keep = ways[Methods().Choose(context, ways, MealTimingPolicy.PlatePrior(least), least < .35f ? 0 : .5)] == "keep";
+            keptPlates[(group, rival.Group)] = keep; Remember(context, keep ? "keep" : "give");
+            waitTrials.Add(new WaitTrial { Context = context, Way = keep ? "keep" : "give", At = Now, Waited = orderWait, Stood = Stood(cur.Index), Owner = cur.Index });
+            Log("PLATE " + (keep ? "kept for" : "given instead of") + " table " + rival.Group.Index + " patience=" + least.ToString("F2") + " " + string.Join("; ", Methods().Lines(context)));
+            return keep;
         }
 
         void CommitMealRelease(Entity group)
@@ -186,13 +211,34 @@ namespace ChefBot
         List<Order> ServiceMeals()
         {
             var live = ServerOrderPriority(OpenMeals());
-            return MealTimingPolicy.FinishFirst(live, o => o.Group, MealInProgress);
+            if (cur != null && cur.Role != BotRole.Server && !ReliefServing) return MealTimingPolicy.StartedFirst(live, o => o.Group, MealInProgress);
+            return MealTimingPolicy.FinishFirst(live, o => o.Group, StaysWithTable);
+        }
+        // Food for the rest of the table may still be cooking. Until it is ready the other tables get theirs.
+        // Asked several times a picture; the answer needs a walk to every counter, so it is kept for a moment.
+        readonly Dictionary<(int, Entity), (float At, Entity Held, bool Stays)> staysKnown = new Dictionary<(int, Entity), (float, Entity, bool)>();
+        bool StaysWithTable(Entity group)
+        {
+            if (!MealInProgress(group)) return false;
+            if (cur == null) return true;
+            var hand = MyHeld(); var key = (cur.Index, group);
+            if (staysKnown.TryGetValue(key, out var known) && known.Held == hand && Now >= known.At && Now - known.At < .3f) return known.Stays;
+            if (staysKnown.Count > 60) staysKnown.Clear();
+            bool stays = StaysNow(group); staysKnown[key] = (Now, hand, stays); return stays;
+        }
+        bool StaysNow(Entity group)
+        {
+            var rest = OpenMeals().Where(o => o.Group == group).ToList();
+            if (cur == null || rest.Any(o => o.ItemId == TacoPrep.Individual)) return true;
+            var held = MyHeld(); bool holding = held != Entity.Null;
+            bool meant = holding && (heldMealGroups.TryGetValue(cur.Index, out var target) ? target == group : rest.Any(o => MealMatches(o, held)));
+            return MealTimingPolicy.StaysWith(true, holding, meant, holding ? 0 : ReadyTableMeals(rest), holding || HasServingSpace(group));
         }
 
         Entity StartedMealGroup()
         {
             var live = ServiceMeals();
-            return live.Count > 0 && MealInProgress(live[0].Group) ? live[0].Group : Entity.Null;
+            return live.Count > 0 && StaysWithTable(live[0].Group) ? live[0].Group : Entity.Null;
         }
 
         Order HeldDestination(Entity assigned)

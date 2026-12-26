@@ -126,9 +126,56 @@ namespace ChefBot
             return !(it is ItemGroup g) || g.DerivedSets == null || g.DerivedSets.All(x => x.OrderingOnly);
         }
 
+        // Which items have to be looked at again when the price of one item falls. Comes from the recipes and never changes.
+        readonly HashSet<int> vesselIds = new HashSet<int>();   // what is left when some food is thrown away: pots, plates, trays
+        Dictionary<int, List<int>> readers; readonly Dictionary<int, Item> plateOf = new Dictionary<int, Item>();
+        internal static bool SolveEveryItem, SolveChecked; internal static int SolveCount, SolveWrong; internal static double SolveMs, SolveOldMs;
+        void BuildReaders()
+        {
+            if (readers != null) return;
+            readers = new Dictionary<int, List<int>>();
+            foreach (var i in allItems) if (i.DisposesTo != null && i.DisposesTo.ID != i.ID) vesselIds.Add(i.DisposesTo.ID);
+            foreach (var item in allItems)
+            {
+                int id = item.ID; var from = new HashSet<int>();
+                if (id == -748726515) from.Add(-1514413821);
+                if (madeBy.TryGetValue(id, out var made)) foreach (var d in made) from.Add(d.Src.ID);
+                if (splitOf.TryGetValue(id, out var parents)) foreach (var p in parents) from.Add(p.ID);
+                if (depletedOf.TryGetValue(id, out var spent)) foreach (var p in spent) from.Add(p.ID);
+                if (spentOf.TryGetValue(id, out var used)) foreach (var p in used) from.Add(p.ID);
+                if (item is ItemGroup g)
+                {
+                    foreach (var set in g.DerivedSets ?? new List<ItemGroup.ItemSet>()) foreach (var m in set.Items) from.Add(m.ID);
+                    var plate = PlateIn(g); if (plate != null) plateOf[id] = plate;
+                }
+                foreach (int x in from) { if (!readers.TryGetValue(x, out var list)) readers[x] = list = new List<int>(); list.Add(id); }
+            }
+        }
+        static Item PlateIn(ItemGroup g)
+        {
+            var sets = g.DerivedSets ?? new List<ItemGroup.ItemSet>();
+            foreach (var set in sets) if (!set.OrderingOnly && set.IsMandatory && set.Items.Count == 1) return set.Items[0];
+            return sets.Where(x => !x.OrderingOnly && x.IsMandatory).SelectMany(x => x.Items).FirstOrDefault(m => m.ID == g.DisposesTo?.ID);
+        }
+
         void Solve()
         {
-            BuildIndexes();
+            long began = System.Diagnostics.Stopwatch.GetTimestamp();
+            SolveOnce();
+            SolveCount++; SolveMs += (System.Diagnostics.Stopwatch.GetTimestamp() - began) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            if (!SolveChecked || SolveEveryItem) return;
+            // Tests only: the short way has to give exactly what looking at every item gives.
+            var c = new Dictionary<int, float>(cost); var n = new Dictionary<int, float>(costNL); var k = choice.ToDictionary(p => p.Key, p => p.Value.Kind); var kn = choiceNL.ToDictionary(p => p.Key, p => p.Value.Kind);
+            long full = System.Diagnostics.Stopwatch.GetTimestamp();
+            SolveEveryItem = true; try { SolveOnce(); } finally { SolveEveryItem = false; }
+            SolveOldMs += (System.Diagnostics.Stopwatch.GetTimestamp() - full) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            bool same = c.Count == cost.Count && n.Count == costNL.Count && cost.All(p => c.TryGetValue(p.Key, out float v) && v == p.Value) && costNL.All(p => n.TryGetValue(p.Key, out float v) && v == p.Value)
+                && choice.All(p => k[p.Key] == p.Value.Kind) && choiceNL.All(p => kn[p.Key] == p.Value.Kind);
+            if (!same) SolveWrong++;
+        }
+        void SolveOnce()
+        {
+            BuildIndexes(); BuildReaders();
             cost.Clear(); costNL.Clear(); choice.Clear(); choiceNL.Clear(); wsCache.Clear();
             solved = true;
             solvedBanKey = BanKey();
@@ -167,6 +214,7 @@ namespace ChefBot
             var sliceParents = allItems.Where(i => (i.SplitSubItem != null && i.SplitByCopying) || GivesContents(i)).ToList();   // a slice must carry its toppings
             var closureCache = new Dictionary<int, HashSet<int>>();
 
+            var look = new HashSet<int>(allItems.Select(i => i.ID));   // everything once, later only what a fallen price can change
             bool changed = true;
             for (int pass = 0; pass < 40 && changed; pass++)
             {
@@ -176,13 +224,16 @@ namespace ChefBot
                 void Try(int id, Opt o)
                 {
                     if (o.Kind != NK.Fetch && o.Kind != NK.Pickup && o.Kind != NK.Await) o.Cost += StepTrouble(o.Kind, id);   // look for another route when this step keeps failing
-                    if (o.Cost < C(id)) { cost[id] = o.Cost; choice[id] = o; changed = true; }
-                    if (o.Kind != NK.Pickup && o.Kind != NK.Await && o.Cost < CNL(id)) { costNL[id] = o.Cost; choiceNL[id] = o; changed = true; }
+                    if (o.Cost < C(id)) { cost[id] = o.Cost; choice[id] = o; Fell(id); }
+                    if (o.Kind != NK.Pickup && o.Kind != NK.Await && o.Cost < CNL(id)) { costNL[id] = o.Cost; choiceNL[id] = o; Fell(id); }
                 }
+                void Fell(int id) { changed = true; if (readers.TryGetValue(id, out var list)) foreach (int x in list) look.Add(x); }
 
                 foreach (var item in allItems)
                 {
-                    int id = item.ID;
+                    int id = item.ID; bool again = look.Remove(id) || SolveEveryItem;
+                    if (!again && !plateOf.ContainsKey(id)) continue;
+                    if (again) {
                     if (fetch.TryGetValue(id, out var fo)) Try(id, fo);
                     if (awaited.TryGetValue(id, out var ao)) Try(id, ao);
                     if (id != BroccoliPolicy.RawPot && id != MushroomPolicy.RawBroth && pickup.TryGetValue(id, out var po)) Try(id, po);
@@ -195,6 +246,16 @@ namespace ChefBot
                     if (!abstractMode && spentOf.TryGetValue(id, out var spent))
                         foreach (var used in spent)
                             if (pickup.ContainsKey(used.ID) && CanEmptyVessel()) Try(id, new Opt { Kind = NK.Empty, Cost = C(used.ID) + 5, Parent = used });
+                    // Every pot is full while an order needs one: give up food that nobody waits for.
+                    if (!abstractMode && orderWanted != null && vesselIds.Contains(id) && C(id) >= INF)
+                    {
+                        var spare = Appls.FirstOrDefault(a => HoldsSpareVessel(a, id) && !(pickup.TryGetValue(a.HeldId, out var kept) && kept.Ent == a.E && Copies(a.HeldId) > 1));
+                        if (spare != null && CanEmptyVessel() && Data.TryGet<Item>(spare.HeldId, out var food))
+                            Try(id, new Opt { Kind = NK.Empty, Cost = 18, Parent = food, Ent = spare.E });
+                    }
+
+                    // Every pot is in use for the moment: plan with the one that comes free, so the rest can begin.
+                    if (vesselsReturn && !abstractMode && C(id) >= INF && VesselOnLoan(id)) Try(id, new Opt { Kind = NK.Await, Cost = 20 });
 
                     if (madeBy.TryGetValue(id, out var derivs))
                         foreach (var d in derivs)
@@ -219,10 +280,11 @@ namespace ChefBot
                             if (cc < INF) Try(id, new Opt { Kind = NK.Depleted, Cost = cc + 4, Parent = dpar });
                         }
 
+                    }
                     if (item is ItemGroup g)
                     {
-                        float total = 2; bool any = false, ok = true;
-                        Item container = null;
+                        float total = 2; bool any = false, ok = again;
+                        if (again)
                         foreach (var set in g.DerivedSets ?? new List<ItemGroup.ItemSet>())
                         {
                             if (set.OrderingOnly) continue;
@@ -236,10 +298,7 @@ namespace ChefBot
                         if (ok && any) Try(id, new Opt { Kind = NK.Compose, Cost = total, G = g });
 
                         // slice route: container (plate) + a slice cut from a bigger dish that already contains our components
-                        foreach (var set in g.DerivedSets ?? new List<ItemGroup.ItemSet>())
-                            if (!set.OrderingOnly && set.IsMandatory && set.Items.Count == 1) { container = set.Items[0]; break; }
-                        container = container ?? (g.DerivedSets ?? new List<ItemGroup.ItemSet>())
-                            .Where(x => !x.OrderingOnly && x.IsMandatory).SelectMany(x => x.Items).FirstOrDefault(m => m.ID == g.DisposesTo?.ID);
+                        plateOf.TryGetValue(id, out var container);
                         if (container != null && C(container.ID) < INF)
                             foreach (var parent in sliceParents)
                             {
@@ -248,9 +307,11 @@ namespace ChefBot
                                 {
                                     var tree = Build(parent.ID, true, 0);   // canonical recipe, not a stocked item that hides its ingredients
                                     cl = tree != null ? Closure(tree) : new HashSet<int>();
+                                    if (SolveEveryItem) { }   // the comparison in the tests works without memory
+                                    else if (sliceInside.TryGetValue(parent.ID, out var was) && was.SetEquals(cl)) cl = was; else sliceInside[parent.ID] = cl;
                                     closureCache[parent.ID] = cl;
                                 }
-                                if (cl.Count == 0 || !CoversMandatory(g, container, cl)) continue;
+                                if (cl.Count == 0 || !SliceCovers(g, container, parent.ID, cl)) continue;
                                 Try(id, new Opt { Kind = NK.Compose, IsSlice = true, Cost = C(container.ID) + C(parent.ID) + 4, G = g, Parent = parent, Container = container });
                             }
                     }
@@ -258,6 +319,16 @@ namespace ChefBot
             }
         }
 
+        // What is inside a dish rarely changes from one plan to the next: compared again only when it did.
+        readonly Dictionary<int, HashSet<int>> sliceInside = new Dictionary<int, HashSet<int>>();
+        readonly Dictionary<(int, int), KeyValuePair<HashSet<int>, bool>> sliceCovers = new Dictionary<(int, int), KeyValuePair<HashSet<int>, bool>>();
+        bool SliceCovers(ItemGroup g, Item container, int parent, HashSet<int> inside)
+        {
+            if (SolveEveryItem) return CoversMandatory(g, container, inside);
+            var key = (g.ID, parent);
+            if (sliceCovers.TryGetValue(key, out var known) && ReferenceEquals(known.Key, inside)) return known.Value;
+            bool covers = CoversMandatory(g, container, inside); sliceCovers[key] = new KeyValuePair<HashSet<int>, bool>(inside, covers); return covers;
+        }
         bool CoversMandatory(ItemGroup g, Item container, HashSet<int> cl)
         {
             foreach (var set in g.DerivedSets ?? new List<ItemGroup.ItemSet>())
@@ -269,6 +340,11 @@ namespace ChefBot
             }
             return true;
         }
+
+        bool vesselsReturn;
+        bool VesselOnLoan(int id) => vesselIds.Contains(id)
+            && Appls.Any(a => a.IsProvider && a.Prov.Maximum > 0 && (a.Prov.ProvidedItem == id || a.Prov.DefaultProvidedItem == id));
+        internal static bool LacksVessel(Node n) => n != null && ((n.Kind == NK.Await && n.Holder == Entity.Null) || LacksVessel(n.Child) || n.Parts.Any(LacksVessel));
 
         /// <summary>Public entry: plan to obtain item x (null when impossible in this kitchen).</summary>
         Node Plan(int x, HashSet<int> unused, int unused2, bool noLoose = false)
@@ -296,7 +372,7 @@ namespace ChefBot
                 }
                 case NK.Empty:
                 {
-                    var child = Build(o.Parent.ID, false, depth + 1);
+                    var child = o.Ent != Entity.Null ? new Node { Kind = NK.Pickup, Item = o.Parent.ID, Holder = o.Ent, Cost = 1 } : Build(o.Parent.ID, false, depth + 1);
                     return child == null ? null : new Node { Kind = NK.Empty, Item = x, Child = child, Cost = child.Cost + 5 };
                 }
                 case NK.Process:

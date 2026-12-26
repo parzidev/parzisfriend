@@ -39,9 +39,28 @@ namespace ChefBot
         // What a try cost the team: the time of the one who wanted through, and half of what the other one lost.
         internal static float Cost(float mine, float others) => Math.Max(0, mine) + .5f * Math.Max(0, others);
 
-        // Food done on the hob that the next job only uses later: take it off now, or trust to be back in time.
-        internal static readonly string[] HotWays = { "off", "go" };
-        internal static string HotContext(float burnsIn, float back) => "hot:" + (burnsIn - back < -1 ? "late" : burnsIn - back < 2 ? "close" : "early");
-        internal static double[] HotGuess(float burnsIn, float back) => new double[] { 3, burnsIn - back < -1 ? 20 : burnsIn - back < 2 ? 5 : 0 };
+        // Steps to the plate, -1 = no way there. The nearer waiter goes first, but not for ever.
+        internal static bool WaiterFirst(int waiter, int helper, float waited) => waiter >= 0 && (helper < 0 || waiter <= helper) && waited < 4;
+
+        // Seconds to give a walk of so many tiles, with some room for people in the way.
+        internal static float WalkLimit(int steps) => Math.Min(20, 4 + .6f * Math.Max(0, steps - 3));
+
+        // One walk to the bucket serves every stain of the round, so its time is shared by all that were cleaned.
+        internal static float PerSpot(float seconds, int spots) => seconds / Math.Max(1, spots);
+        // Seconds for a round: to the bucket, from stain to the nearest next one, and back.
+        internal static float Round((float x, float z) start, (float x, float z) bucket, IEnumerable<(float x, float z)> spots, float speed = 3)
+        {
+            float Far((float x, float z) a, (float x, float z) b) => (float)Math.Sqrt((a.x - b.x) * (a.x - b.x) + (a.z - b.z) * (a.z - b.z));
+            var left = new List<(float x, float z)>(spots); float way = Far(start, bucket); var at = bucket;
+            while (left.Count > 0)
+            {
+                int near = 0; for (int i = 1; i < left.Count; i++) if (Far(at, left[i]) < Far(at, left[near])) near = i;
+                way += Far(at, left[near]); at = left[near]; left.RemoveAt(near);
+            }
+            return (way + Far(at, bucket)) / speed;
+        }
+
+        // Work often takes half as long again as estimated, and somebody can stand in the way.
+        internal static bool TakeOff(float burnsIn, float away) => burnsIn < 1.5f * Math.Max(0, away) + 4;
     }
 }

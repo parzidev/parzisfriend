@@ -75,13 +75,14 @@ namespace ChefBot
                 {
                     foreach (var _ in YieldServerTraffic()) yield return 0;
                     path = WalkPath(goals);
+                    if (path == null && HelpWaits(t0)) { HelperBlocked(goals); foreach (var _ in Pause(.25f)) yield return 0; continue; }
                     if (path == null) yield break;
                 }
                 if (path == null) { Log("Go: no path to " + ApplianceName(target) + " from " + MyPos.ToString("F1")); yield break; }
 
                 var walkTrial = ChooseWalk(goals, takingOrder, path);
                 path = walkTrial.Path;
-                int wp = 0;
+                int wp = 0; bool again = false;
                 float bestDistance = float.PositiveInfinity, lastProgress = Now;
                 while (wp < path.Count)
                 {
@@ -108,9 +109,10 @@ namespace ChefBot
                         path = WalkPath(goals);
                         walkTrial = ChooseWalk(goals, takingOrder, path); path = walkTrial.Path;
                         wp = 0; bestDistance = float.PositiveInfinity; lastProgress = Now;
-                        if (path == null) yield break;
+                        if (path == null) { if (!HelpWaits(t0)) yield break; again = true; break; }
                         continue;
                     }
+                    HelperAsks(path, wp);
                     if (CookMeets(path, wp, Now - lastProgress > .2f))
                     {
                         // The clock of this walk starts again once the tile is free.
@@ -133,7 +135,7 @@ namespace ChefBot
                         path = WalkPath(goals);
                         walkTrial = ChooseWalk(goals, takingOrder, path); path = walkTrial.Path;
                         wp = 0; bestDistance = float.PositiveInfinity; lastProgress = Now;
-                        if (path == null) yield break;
+                        if (path == null) { if (!HelpWaits(t0)) yield break; again = true; break; }
                         continue;
                     }
                     body.MoveWorld = d.normalized;
@@ -149,12 +151,13 @@ namespace ChefBot
                         path = WalkPath(goals);
                         walkTrial = ChooseWalk(goals, takingOrder, path); path = walkTrial.Path;
                         wp = 0; bestDistance = float.PositiveInfinity; lastProgress = Now;
-                        if (path == null) yield break;
+                        if (path == null) { if (!HelpWaits(t0)) yield break; again = true; break; }
                         continue;
                     }
                     yield return 0;
                 }
 
+                if (again) { HelperBlocked(goals); foreach (var _ in Pause(.25f)) yield return 0; continue; }
                 FinishWalk(walkTrial);
 
                 // face the target
@@ -206,6 +209,7 @@ namespace ChefBot
             R = false;
             if (!HasInteractionPosition(target) || OnFire(target)) yield break;
             var heldBefore = MyHeld(); var targetBefore = HeldBy(target);
+            if (heldBefore == Entity.Null) NoteNeighbours();
             int idBefore = heldBefore != Entity.Null ? ItemId(heldBefore) : 0;
             for (int i = 0; i < 3; i++)
             {
@@ -306,7 +310,9 @@ namespace ChefBot
                 R = false;
                 yield break;
             }
+            var wanted = HeldBy(holder);
             foreach (var _ in Grab(holder)) yield return 0;
+            foreach (var step in PutBackMistake(holder, wanted)) yield return step;
             var h = MyHeld();
             R = h != Entity.Null && (expect == 0 || ItemId(h) == expect);
             if (!R) Log($"TakeFrom {ApplianceName(holder)} failed: holding {Dump.DescribeItem(EntityManager, h)} expected {Dump.Name(expect)}");
@@ -887,17 +893,19 @@ namespace ChefBot
             var avail = AvailableIngredientsFor(menuItem);
 
             // dishes cut from a bigger item (pizza): keep the cooked bulk item stocked, plain and with each unlocked topping
-            var split = whole ? root : root.Parts.FirstOrDefault(p => p.Kind == NK.Split);
-            if (split != null)
+            // A plate can take portions from more than one pot (pasta and its sauce).
+            var splits = whole ? new List<Node> { root } : root.Parts.Where(p => p.Kind == NK.Split).ToList();
+            foreach (var split in splits)
             {
                 int bulk = split.Child.Item;
+                if (res.Any(r => r.item == bulk)) continue;
                 res.Add(new PrepT { item = bulk, want = whole ? 1 : 2, why = "bulk item to slice", extras = new List<int>() });
                 var bulkCanon = Plan(bulk, new HashSet<int>(), 0, noLoose: true);
                 foreach (var m in OptionalMembers(bulkCanon))
                     if (all || AvailMatches2(avail, m.ID))
                         res.Add(new PrepT { item = bulk, want = 1, why = "with " + m.name, extras = new List<int> { m.ID } });
-                return res;
             }
+            if (splits.Count > 0) return res;
 
             foreach (var set in g.DerivedSets ?? new List<ItemGroup.ItemSet>())
             {
@@ -961,12 +969,73 @@ namespace ChefBot
                     .Select(a => new { a.E, Steps = CookWalkSteps(a) }).Where(s => s.Steps >= 0)
                     .OrderBy(s => s.Steps).Select(s => s.E).FirstOrDefault()
                 : FreeStash(MyPos);
-            if (stash != Entity.Null)
+            var tried = new List<Entity>();
+            if (stash != Entity.Null && PutDownSteps(AppOf(stash)) >= 0)
             {
                 foreach (var _ in PutOn(stash)) yield return 0;
-                if (R) yield break;
+                if (R || MyHeld() == Entity.Null) { R = true; yield break; }
+                tried.Add(stash);
             }
-            R = false;
+            if (id != MeatDecision.Raw || cur == null || cur.Role != BotRole.Cook)
+                foreach (var step in PutDownSomewhere(tried)) yield return step;
+            else R = false;
+        }
+        int PutDownSteps(Appl a) => a == null ? -1 : !UsesServiceNavigation ? CookWalkSteps(a) : GoPath(ServiceCells(a.E, a.Pos))?.Count ?? -1;
+        IEnumerable<int> PutDownSomewhere(List<Entity> tried)
+        {
+            // The nearest counter can be behind a wall. Only counters this bot can walk to count, and a failed one is not tried again.
+            for (int pass = 0; pass < 2 && MyHeld() != Entity.Null; pass++)
+            {
+                // Every counter on the guests' side is taken: a waiter may carry it into the kitchen, once, and then leaves again.
+                bool trip = pass == 1 && IsServer && !serverWashTrips.Contains(cur.Index); int who = cur.Index;
+                if (pass == 1 && !trip) break;
+                if (trip) { serverWashTrips.Add(who); Log(cur.Name + " finds no free counter outside, puts it down in the kitchen"); }
+                try
+                {
+                    for (int n = 0; n < 4 && MyHeld() != Entity.Null; n++)
+                    {
+                        Snapshot();
+                        var free = Appls.Where(a => IsStash(a) && a.Held == Entity.Null && !Reserved.Contains(a.E) && !ServerBuffet(a) && !IsReturnCounter(a)
+                            && !cfg.AllOutputCells.Contains(Nav.Cell(a.Pos)) && Reachable(a)).Select(a => a.E).ToList();
+                        var spot = PutDown.Next(free, e => PutDownSteps(AppOf(e)), tried);
+                        if (spot == Entity.Null) break;
+                        tried.Add(spot);
+                        foreach (var step in PutOn(spot)) yield return step;
+                    }
+                    float until = Now + 8f;
+                    while (trip && !nav.IsDining(MyPos) && Now < until) { foreach (var step in ClearServerKitchen()) yield return step; yield return 0; }
+                }
+                finally { if (trip) serverWashTrips.Remove(who); }
+            }
+            R = MyHeld() == Entity.Null;
+        }
+
+        // ---------- the wrong thing in the hand ----------
+        readonly Dictionary<int, Dictionary<Entity, Entity>> neighbours = new Dictionary<int, Dictionary<Entity, Entity>>();   // item -> where it stood before we reached out
+        void NoteNeighbours()
+        {
+            if (cur == null) return;
+            var near = new Dictionary<Entity, Entity>(); var me = MyPos;
+            foreach (var a in Appls)
+                if (a.HasHolder && !a.IsProvider && FlatDistance(a.Pos, me) < 6.3f) { var item = HeldBy(a.E); if (item != Entity.Null) near[item] = a.E; }
+            neighbours[cur.Index] = near;
+        }
+        /// <summary>Took something from the counter beside it: straight back where it was, without a step. Otherwise nothing happens.</summary>
+        IEnumerable<int> PutBackMistake(Entity reached, Entity wanted)
+        {
+            var held = MyHeld();
+            if (cur == null || held == Entity.Null || !neighbours.TryGetValue(cur.Index, out var near) || !near.TryGetValue(held, out var from)
+                || !PutDown.Mistaken(held, wanted, from, reached, Entity.Null)) yield break;
+            Log("MISTAKE took " + Dump.DescribeItem(EntityManager, held) + " from the neighbour " + from.Index + " instead of " + reached.Index);
+            float until = Now + 1.2f; body.Grab = false; yield return 0;
+            while (Now < until && MyHeld() == held && HasInteractionPosition(from) && HeldBy(from) == Entity.Null && !OnFire(from))
+            {
+                bool aimed = AttemptTarget() == from;
+                body.MoveWorld = aimed ? Vector2.zero : TowardsDir(from);
+                body.Grab = aimed; yield return 0;
+            }
+            body.Grab = false; body.MoveWorld = Vector2.zero; yield return 0;
+            Log("MISTAKE put back=" + (MyHeld() == Entity.Null && HeldBy(from) == held));
         }
 
         // ====================================================== main loop
@@ -1123,6 +1192,12 @@ namespace ChefBot
                     continue;
                 }
 
+                if ((role == BotRole.Cook || doWashJob) && MyHeld() == Entity.Null)
+                {
+                    foreach (var step in BurntCycle()) yield return step;
+                    if (R || MyHeld() != Entity.Null) { yield return 0; continue; }
+                }
+
                 // Free a blocked wash station before fetching another plate. The all-rounder
                 // can resume serving if a wash job is not possible right now.
                 if (HasDeferredDishCollection && MyHeld() == Entity.Null && CurrentTool() == Entity.Null)
@@ -1147,6 +1222,12 @@ namespace ChefBot
                 if (urgentWash)
                 {
                     foreach (var step in DishCycle()) yield return step;
+                    if (R || MyHeld() != Entity.Null) { yield return 0; continue; }
+                }
+
+                if (role == BotRole.Server && MyHeld() == Entity.Null)
+                {
+                    foreach (var step in SelfServe()) yield return step;
                     if (R || MyHeld() != Entity.Null) { yield return 0; continue; }
                 }
 
@@ -1260,6 +1341,8 @@ namespace ChefBot
                 if (role == BotRole.Dishwasher && !cleanOnly)
                 {
                     foreach (var step in ReliefService()) yield return step;
+                    if (R || MyHeld() != Entity.Null) { yield return 0; continue; }
+                    foreach (var step in HelpCook()) yield return step;
                     if (R || MyHeld() != Entity.Null) { yield return 0; continue; }
                     foreach (var step in DishwasherCycleFloor()) yield return step;
                     if (R || HoldsMop()) { yield return 0; continue; }

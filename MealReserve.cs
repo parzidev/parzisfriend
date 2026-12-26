@@ -13,18 +13,23 @@ namespace ChefBot
     public partial class ChefBotSystem
     {
         const int PlateItem = 793377380, SteakMeal = -1034349623;
-        readonly HashSet<Entity> demandSeen = new HashSet<Entity>();
+        readonly OrderRounds<Entity> demandSeen = new OrderRounds<Entity>();
         readonly HashSet<Entity> reserveMeals = new HashSet<Entity>();
-        DemandForecast demand; string demandRoot;
+        DemandForecast demand, later; string demandRoot;
         float demandAt; int reserveMade, reserveUsed;
         string DemandPath => Path.Combine(TrainingRoot, "meal-demand-v1.tsv");
 
+        string LaterPath => Path.Combine(TrainingRoot, "meal-demand-later-v1.tsv");
+        // What tables order after their first course, learned apart: it says what to plate while they still eat.
+        DemandForecast Later() { Demand(); return later; }
         DemandForecast Demand()
         {
             if (demand != null && demandRoot == TrainingRoot) return demand;
             demandRoot = TrainingRoot;
             try { demand = DemandForecast.Load(DemandPath); }
             catch (Exception ex) { demand = new DemandForecast(); Log("RESERVE demand unavailable: " + ex.Message); }
+            try { later = DemandForecast.Load(LaterPath); }
+            catch (Exception ex) { later = new DemandForecast(); Log("RESERVE later demand unavailable: " + ex.Message); }
             return demand;
         }
         // A plain steak plate can still take a side or sauce, so all its orders share one base.
@@ -48,9 +53,10 @@ namespace ChefBot
         {
             if (!historyDay || Now < demandAt) return;
             demandAt = Now + 1f;
-            foreach (var group in OpenMeals().GroupBy(o => o.Group))
+            var tables = OpenMeals().GroupBy(o => o.Group).ToList(); var fresh = demandSeen.Fresh(tables.Select(g => g.Key));
+            foreach (var group in tables)
             {
-                if (!demandSeen.Add(group.Key)) continue;
+                if (!fresh.Contains(group.Key)) continue;
                 var orders = group.ToList(); var spare = new List<Entity>(reserveMeals.Where(e => EntityManager.Exists(e)));
                 int hits = 0;
                 foreach (var o in orders)
@@ -60,11 +66,14 @@ namespace ChefBot
                     spare.Remove(hit); reserveMeals.Remove(hit); hits++;
                 }
                 reserveUsed += hits;
-                Demand().Observe(orders.Select(o => ReserveKey(ReserveBase(o))));
+                Demand().Observe(orders.Select(o => ReserveKey(ReserveBase(o))), MenuItems());
+                if (demandSeen.Course(group.Key) == 1) Later().Started(orders.Count); else Later().Observe(orders.Select(o => ReserveKey(ReserveBase(o))), MenuItems());
+                SaveDemand();   // kept too when the day is left unfinished
                 Log("RESERVE group size=" + orders.Count + " ready=" + hits + " spare=" + spare.Count + " seen=" + Demand().Guests.ToString("F1"));
             }
         }
-        IEnumerable<int> MealReserve()
+        // room: seconds until something else needs the cook. With orders open only a plate that fits into it is made ahead.
+        IEnumerable<int> MealReserve(float room = float.PositiveInfinity)
         {
             R = false;
             if (!historyDay || cur == null || cur.Role != BotRole.Cook || cur.Spec.Make.Count != 0 || cfg.Make.Count != 0
@@ -75,20 +84,21 @@ namespace ChefBot
             // Two passes always stay open for orders that nobody predicted.
             if (free.Count <= 2) yield break;
             var supply = HobSupply(); var orders = OpenMeals();
-            if (MealTimingPolicy.Ready(orders, supply, MealMatches) < orders.Count) yield break;
+            if (float.IsInfinity(room) && MealTimingPolicy.Ready(orders, supply, MealMatches) < orders.Count) yield break;
             foreach (var o in orders) { var used = supply.FirstOrDefault(e => MealMatches(o, e)); if (used != Entity.Null) supply.Remove(used); }
 
             var menu = MenuItems(); var ready = new Dictionary<string, int>(); var possible = new List<string>(); int waiting = 0;
-            foreach (var key in Demand().Variants)
+            foreach (var key in Demand().Variants.Concat(Later().Variants).Distinct().ToList())
             {
-                if (!ReserveOrder(key, out var o) || !menu.Contains(o.ItemId) || o.ItemId == TacoPrep.Individual || FrozenRecipe.IsFrozen(o.ItemId)
+                if (!ReserveOrder(key, out var o) || NoPlating(o) || !menu.Contains(o.ItemId) || o.ItemId == TacoPrep.Individual || FrozenRecipe.IsFrozen(o.ItemId)
                     || !OwnsAutomaticMeal(o.ItemId) || (cookRetryAfter.TryGetValue("reserve:" + key, out float retry) && Now < retry)) continue;
                 int have = 0;
                 while (true) { var e = supply.FirstOrDefault(x => MealMatches(o, x)); if (e == Entity.Null) break; supply.Remove(e); have++; }
                 ready[key] = have; waiting += have; possible.Add(key);
             }
             if (waiting >= passes.Count - 2) yield break;
-            string pick = Demand().Next(possible, ready, .3);
+            int eating = demandSeen.OnFirst.Where(g => EntityManager.Exists(g)).Sum(g => TablePartySize(g));
+            string pick = Later().NextLater(possible, ready, eating, .4) ?? Demand().Next(possible, ready, .3);
             if (pick == null || !ReserveOrder(pick, out var order)) yield break;
             string claim = "reserve:" + pick, automatic = AutomaticMealClaim(order.ItemId);
             if (ClaimedByOther(claim) || ClaimedByOther(automatic)) yield break;
@@ -100,6 +110,9 @@ namespace ChefBot
             try { root = PlanOrder(order); } finally { foreach (var e in hidden) Reserved.Remove(e); }
             if (root == null) { cookRetryAfter[claim] = Now + 20f; yield break; }
             float standingBy = 0; JobHands(root, ref standingBy); if (standingBy > IdleWait) yield break;   // its pot is still cooking
+            float work = JobHands(root, ref standingBy) + JobWalk; if (work > room + 2) yield break;
+            foreach (var step in SaveFood(work, root)) yield return step;
+            if (R) yield break;
             if (Closure(root).Contains(PlateItem) && Appls.Where(a => a.IsProvider && a.Prov.ProvidedItem == PlateItem).Sum(a => LiveProviderCount(a.E)) < 4) yield break;
             var pass = free.OrderBy(a => (a.Pos - MyPos).sqrMagnitude).First();
             Claim(claim); Claim(automatic); Claim(MealStockClaim(pass.E)); Reserved.Add(pass.E);
@@ -107,7 +120,8 @@ namespace ChefBot
             try
             {
                 Status = "Preparing a likely order";
-                Log("RESERVE start " + pick + " ready=" + ready[pick] + " chance=" + Demand().AtLeast(pick, ready[pick] + 1).ToString("F2"));
+                Log("RESERVE start " + pick + " ready=" + ready[pick] + " chance=" + Demand().AtLeast(pick, ready[pick] + 1).ToString("F2")
+                    + " later=" + Later().Later(pick, ready[pick] + 1, eating).ToString("F2") + " eating=" + eating + " work=" + work.ToString("F0") + "s");
                 foreach (var step in ExecHand(root, 0)) yield return step;
                 var meal = MyHeld();
                 if (R && meal == Entity.Null) made = Track(HeldBy(pass.E), order);
@@ -135,9 +149,12 @@ namespace ChefBot
         void FinishReserveDay(bool won)
         {
             LiveLog("RESERVE day won=" + won + " made=" + reserveMade + " used=" + reserveUsed);
-            try { Directory.CreateDirectory(TrainingRoot); Demand().Save(DemandPath); }
+            SaveDemand(); ResetReserveDay();
+        }
+        void SaveDemand()
+        {
+            try { Directory.CreateDirectory(TrainingRoot); Demand().Save(DemandPath); Later().Save(LaterPath); }
             catch (Exception ex) { LiveLog("RESERVE demand not saved: " + ex.Message); }
-            ResetReserveDay();
         }
         void ResetReserveDay() { demandSeen.Clear(); reserveMeals.Clear(); reserveMade = reserveUsed = 0; demandAt = 0; }
         string ReserveDump() => "RESERVE made=" + reserveMade + " used=" + reserveUsed + " group=" + Demand().GroupSize.ToString("F1") + " "

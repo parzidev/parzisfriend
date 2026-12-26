@@ -30,11 +30,11 @@ namespace ChefBot
         bool ClaimedByOther(string s) => false; string MealStockClaim(Entity e) => ""; bool IsRackAppl(Appl a) => false;
         Entity HeldBy(Entity e) => default; Vector3 PosOf(Entity e) => default; List<Entity> AllAppliances() => new List<Entity>();
         int ItemId(Entity e) => e != Entity.Null && EntityManager.HasComponent<CItem>(e) ? EntityManager.GetComponentData<CItem>(e).ID : 0;
-        float CookPickupCost(Appl a) => a.Pos.magnitude; int CookWalkSteps(Appl a) => (int)a.Pos.magnitude; float RouteCost(Appl a, int s, int o) => s;
+        float CookPickupCost(Appl a) => a.Pos.magnitude; bool Helping => false; int CookWalkSteps(Appl a) => (int)a.Pos.magnitude; float RouteCost(Appl a, int s, int o) => s;
         List<int> TacoComponents(Entity e) => new List<int>(); bool TryPartialSteakOrder(Order o, out Node n) { n = null; return false; }
         IEnumerable<int> TakeFrom(Entity e, int i) { yield break; } IEnumerable<int> PutOn(Entity e) { yield break; } IEnumerable<int> ExecHand(Node n, int d) { yield break; }
         IEnumerable<int> Go(Entity e) { yield break; } IEnumerable<int> Work(Entity e, Func<bool> f, float t, Action a = null) { yield break; } IEnumerable<int> Pause(float t) { yield break; }
-        Entity MyHeld() => default; bool R; bool CanEmptyVessel() => true;
+        Entity MyHeld() => default; bool R; bool CanEmptyVessel() => true; internal int TestOpen; bool OrdersWant(int portion) => portion == TestOpen; int OrdersFor(int portion) => portion == TestOpen ? 1 : 0;
         float StepTrouble(NK kind, int item) => 0;
         readonly Dictionary<Entity, float> parkedPlates = new Dictionary<Entity, float>(); void CounterMissed(List<Vector3> pts, float best) { }
     }

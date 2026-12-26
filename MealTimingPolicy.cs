@@ -5,6 +5,10 @@ namespace ChefBot
 {
     internal static class MealTimingPolicy
     {
+        internal static string PlateContext(float patience, int lacks) => "plate:" + (patience < .35f ? "urgent" : patience < .7f ? "waiting" : "fresh") + ":" + (lacks > 1 ? "several" : "one");
+        // First guess only, in guest seconds.
+        internal static double[] PlatePrior(float patience) => new double[] { 6, 25 * (1 - patience) };
+
         public static int DeliveryRank(bool started, bool critical, bool assigned)
             => started ? 0 : critical ? 1 : assigned ? 2 : 3;
 
@@ -20,6 +24,14 @@ namespace ChefBot
             }
             return orders;
         }
+        // The kitchen cooks for a table that is half served first, but it keeps seeing the others: a free hob need not wait.
+        public static List<T> StartedFirst<T, TGroup>(List<T> orders, Func<T, TGroup> group, Func<TGroup, bool> started)
+        {
+            var first = orders.Where(o => started(group(o))).ToList(); if (first.Count == 0 || first.Count == orders.Count) return orders;
+            return first.Concat(orders.Where(o => !started(group(o)))).ToList();
+        }
+        // The waiter stays with a half served table while there is something to bring. With food in hand only the table it is meant for counts.
+        public static bool StaysWith(bool started, bool holding, bool meantForIt, int ready, bool space) => started && (holding ? meantForIt : ready > 0 && space);
         public static bool CanStage(bool emptyHand, bool groupCarried, bool competingWork)
             => emptyHand && !groupCarried && !competingWork;
 

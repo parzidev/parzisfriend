@@ -30,7 +30,7 @@ namespace ChefBot
         readonly Dictionary<int, float> washerDebt = new Dictionary<int, float>();
         float counterUseAt, dayLost, dayDirt, dirtAt;
         readonly Dictionary<Vector2Int, bool> dirtCells = new Dictionary<Vector2Int, bool>();   // slow floor tiles, true = mop water that dries by itself
-        sealed class FloorTrial { internal string Context, Way; internal float At, Seconds, Lost; internal bool Ok; }
+        sealed class FloorTrial { internal string Context, Way; internal float At, Seconds, Lost; internal bool Ok; internal int Owner, Spots; }
         readonly List<FloorTrial> floorTrials = new List<FloorTrial>();
         // Every mess goes away after its work is done; only mop water has no work to show, it just dries.
         bool DriesAlone(Entity mess) => !EntityManager.HasComponent<CDisplayDuration>(mess);
@@ -49,7 +49,7 @@ namespace ChefBot
             {
                 var t = floorTrials[i]; if (Now - t.At < 15f) continue;
                 // A way that leaves the floor wet under the cook's feet pays for that too.
-                Methods().Observe(t.Context, t.Way, t.Seconds + 2 * (dayDirt - t.Lost), t.Ok);
+                Methods().Observe(t.Context, t.Way, WayRules.PerSpot(t.Seconds, t.Spots) + 2 * (dayDirt - t.Lost), t.Ok);
                 Log("FLOOR result " + string.Join("; ", Methods().Lines(t.Context))); floorTrials.RemoveAt(i);
             }
         }
@@ -72,7 +72,7 @@ namespace ChefBot
             if (idle != null) ChargeWasher(idle.Index, lost, a.Name + " slowed by dirt at " + tile);
         }
 
-        void ResetManners() { motions.Clear(); wayAsks.Clear(); wayTrials.Clear(); parkedPlates.Clear(); washerDebt.Clear(); counterUseAt = 0; dayLost = 0; dayDirt = 0; dirtAt = 0; dirtCells.Clear(); floorTrials.Clear(); }
+        void ResetManners() { messTries.Clear(); messBadUntil.Clear(); motions.Clear(); wayAsks.Clear(); wayTrials.Clear(); parkedPlates.Clear(); washerDebt.Clear(); counterUseAt = 0; dayLost = 0; dayDirt = 0; dirtAt = 0; dirtCells.Clear(); floorTrials.Clear(); }
         void SaveManners()
         {
             if (manners == null || !manners.Dirty) return;

@@ -101,6 +101,22 @@ namespace ChefBot
             Log("serve take back item=" + item.Index + " ok=" + (MyHeld() == item));
         }
 
+        // A waiter with free hands that stands nearer takes the plate itself. It gets a few seconds for that;
+        // after them the helper goes, so that a stuck waiter never leaves a table without its meal.
+        readonly Dictionary<Entity, float> leftToWaiter = new Dictionary<Entity, float>();
+        bool WaiterTakes(Order order)
+        {
+            var passes = MealSources(order, new HashSet<Entity>()).Where(ReachableMealPass).ToList();
+            if (passes.Count == 0) return false;
+            var goals = new HashSet<UnityEngine.Vector2Int>(passes.SelectMany(p => nav.StandingCells(p.Pos)));
+            int Steps(UnityEngine.Vector3 from) => nav.ServicePath(from, goals, false, occupiedSeats)?.Count ?? -1;
+            int waiter = agents.Where(a => !a.RemoveMe && a.Role == BotRole.Server && HasInteractionPosition(a.Me) && HeldBy(a.Me) == Entity.Null)
+                .Select(a => Steps(PosOf(a.Me))).Where(n => n >= 0).DefaultIfEmpty(-1).Min();
+            if (!leftToWaiter.TryGetValue(order.Group, out float since)) since = Now;
+            if (!WayRules.WaiterFirst(waiter, Steps(MyPos), Now - since)) return false;
+            leftToWaiter[order.Group] = since; return true;
+        }
+
         // Only after the normal dish cycle finds no work. Never prompt a new order or change roles.
         IEnumerable<int> ReliefService()
         {
@@ -121,16 +137,25 @@ namespace ChefBot
                     && !MealInProgress(group.Key)) continue;
                 var order = pending.FirstOrDefault(o => MealDemandAvailable(o)
                     && MealSources(o, new HashSet<Entity>()).Any(ReachableMealPass));
-                if (order.Group == Entity.Null) continue;
+                if (order.Group == Entity.Null || WaiterTakes(order)) continue;
                 reliefTrips.Add(cur.Index);
                 try
                 {
                     Log("relief start group=" + group.Key.Index + " pending=" + pending.Count);
-                    foreach (var step in ServeOpenMeal(order)) yield return step;
+                    float look = Now + .5f;
+                    foreach (var step in ServeOpenMeal(order))
+                    {
+                        if (Now >= look && MyHeld() == Entity.Null)
+                        {
+                            look = Now + .5f;
+                            if (WaiterTakes(order)) { Log("relief left to the waiter group=" + group.Key.Index); R = false; break; }
+                        }
+                        yield return step;
+                    }
                 }
                 finally
                 {
-                    reliefTrips.Remove(cur.Index);
+                    reliefTrips.Remove(cur.Index); body.MoveWorld = UnityEngine.Vector2.zero; body.Grab = false;
                     if (MyHeld() == Entity.Null) heldMealGroups.Remove(cur.Index);
                 }
                 yield break;

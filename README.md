@@ -101,6 +101,7 @@ Simülasyonlarda tepsi dönüşü, stok kontrolü, büfe bekleme süresi, temizl
 - [ ] Dar salonlarda müşteri geçişini ve tepsi iadesini birden fazla botla denemek.
 - [ ] CrossOver açılışlarını ve arka arkaya oynanan günleri takip etmek.
 - [x] Biftekçi, 3. yuvanın kopyası: 10. ve 11. gün canlı oyunda kazanıldı (25.12.2026). 12-15. günler ve diğer mutfaklar henüz tamamlanmadı.
+- [ ] Makarna ve çorba menüsü, 4. yuvanın kopyası: 8. gün canlı oyunda kazanıldı (25.12.2026). 9. gün kazanılamadı, sonraki günler denenmedi.
 - [x] F9 kayıtlarına botların son 30 saniyedeki kararlarını eklemek.
 
 ## Lisans

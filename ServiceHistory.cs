@@ -103,7 +103,9 @@ namespace ChefBot
             bool night = HasSingleton<SIsNightTime>();
             if (historyDay && (!layout || night))
             {
+                EndMethodDay(night);
                 SaveTraining(true);
+                if (!night) ResetReserveDay();
                 try
                 {
                     Directory.CreateDirectory(Dump.Dir);

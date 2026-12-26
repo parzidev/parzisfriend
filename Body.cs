@@ -84,9 +84,9 @@ namespace ChefBot
         }
         public int TileCount => tiles.Count;
         public bool IsKitchen(Vector3 position) => kitchenCells.Contains(Cell(position));
+        // An Unassigned room is an ordinary room inside the building that has no use yet; its doors are often the short way.
         bool OutsideCell(Vector2Int c) => !tiles.TryGetValue(c, out var t)
-            || t.Type == RoomType.NoRoom || t.Type == RoomType.FrontEntrance || t.Type == RoomType.Garden
-            || t.Type == RoomType.Unassigned;
+            || t.Type == RoomType.NoRoom || t.Type == RoomType.FrontEntrance || t.Type == RoomType.Garden;
         public bool IsOutside(Vector3 position) => OutsideCell(Cell(position));
         public bool IsDining(Vector3 position) => tiles.TryGetValue(Cell(position), out var t) && t.Type == RoomType.Dining;
         public List<Vector2Int> RoomCells() => tiles.Where(kv => kv.Value.Type != RoomType.NoRoom).Select(kv => kv.Key).ToList();

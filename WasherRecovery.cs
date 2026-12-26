@@ -34,19 +34,16 @@ namespace ChefBot
             int dirty = ItemId(plate);
             if (!dirtyIds.Contains(dirty) || DishNeedsClearing(dirty)) yield break;
             float deadline = Now + 4f;
-            var attempted = new HashSet<Entity>();
             Status = "Lavaboya erişim bekliyor";
             for (int retry = 0; retry < 12 && Now < deadline && MyHeld() == plate; retry++)
             {
                 Snapshot();
                 var sinks = Appls.Where(a => (a.IsSink || BulkWasher(a)) && CanWashAt(a, dirty)
-                    && !attempted.Contains(a.E)).ToList();
-                var reachable = sinks.Select(a => new { Target = a, Steps = CookWalkSteps(a) })
-                    .Where(a => a.Steps >= 0).OrderBy(a => a.Steps).FirstOrDefault();
-                if (reachable != null)
+                    && DishRouteReady(a)).ToList();
+                var reachable = new HashSet<Entity>(sinks.Where(a => CookWalkSteps(a) >= 0).Select(a => a.E));
+                if (reachable.Count > 0)
                 {
-                    attempted.Add(reachable.Target.E);
-                    foreach (var step in LearnedDishDeposit(Entity.Null, dirty, reachable.Target)) yield return step;
+                    foreach (var step in LearnedDishDeposit(Entity.Null, dirty, reachable)) yield return step;
                     if (MyHeld() != plate) yield break;
                 }
                 else

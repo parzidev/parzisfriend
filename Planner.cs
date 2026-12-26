@@ -166,11 +166,33 @@ namespace ChefBot
             return madeBy.TryGetValue(it.ID, out var made) && made.Any(d => !d.Bad) && made.Where(d => !d.Bad).All(d => d.Src.ID != it.ID && SameEveryTime(d.Src, depth + 1));
         }
 
+        int Copies(int item) => Appls.Count(a => a.HeldId == item && a.HasHolder && !a.IsTable && !a.IsProvider && !a.IsBin && !a.IsSink);
+        // A counter with a full pot that can be spared: a second one of the same food, or food no open order asks for.
+        bool HoldsSpareVessel(Appl a, int vessel)
+        {
+            if (a.HeldId == 0 || a.HeldId == vessel || !a.HasHolder || a.IsTable || a.IsProvider || a.IsBin || a.IsSink || Reserved.Contains(a.E)
+                || AheadCooking(a) || CookStockClaimed(a) || !Reachable(a) || !Data.TryGet<Item>(a.HeldId, out var food)
+                || food.DisposesTo == null || food.DisposesTo.ID != vessel || food.SplitSubItem == null || food.SplitCount < 2) return false;
+            int asked = OrdersFor(food.SplitSubItem.ID);
+            return HelpRules.SparePot(Copies(a.HeldId), food.SplitCount, asked) || (!orderWanted.Contains(food.SplitSubItem.ID) && !orderWanted.Contains(a.HeldId) && !OrdersWant(food.SplitSubItem.ID));
+        }
+
+        int VesselOf(int item) => Data.TryGet<Item>(item, out var i) && i.DisposesTo != null && i.DisposesTo.ID != item
+            && Appls.Any(a => a.IsProvider && a.Prov.Maximum > 0 && (a.Prov.ProvidedItem == i.DisposesTo.ID || a.Prov.DefaultProvidedItem == i.DisposesTo.ID)) ? i.DisposesTo.ID : 0;
+        bool WholePot(int item) => Data.TryGet<ItemGroup>(item, out var g) && g.DerivedProcesses != null && SameEveryTime(g)
+            && g.DerivedProcesses.Any(p => !p.IsBad && !p.RequiresWrapper && p.Result != null && VesselOf(p.Result.ID) != 0);
+        // A filled pot that was put down because the hob was taken: everything is in it, it only has to be cooked.
+        bool WholeUncookedPot(Appl a)
+        {
+            if (a.Held == Entity.Null || !WholePot(a.HeldId) || !Data.TryGet<ItemGroup>(a.HeldId, out var g)) return false;
+            var inside = FrozenComponents(a.Held); var needed = Slots(g).SelectMany(s => s.Members).ToList();
+            return needed.Count > 0 && needed.All(m => inside.Any(c => OrderMember(c, m)));
+        }
         bool LooseOk(Appl a)
         {
             if (a.HeldId == MushroomPolicy.RawBroth && !MushroomPolicy.Complete(a.HeldId, FrozenComponents(a.Held))) return false;
             if (a.HeldId == BroccoliPolicy.RawPot && !BroccoliPolicy.Complete(a.HeldId, FrozenComponents(a.Held))) return false;
-            if (orderWanted != null && Data.TryGet<ItemGroup>(a.HeldId, out var stockedGroup)
+            if (orderWanted != null && !WholeUncookedPot(a) && Data.TryGet<ItemGroup>(a.HeldId, out var stockedGroup)
                 && a.HeldId != -1293050650 && !(stockedGroup.SplitSubItem != null && stockedGroup.SplitCount > 1 && SameEveryTime(stockedGroup))
                 && a.HeldId != BroccoliPolicy.CookedPot && a.HeldId != MushroomPolicy.CookedPot
                 && ((stockedGroup.DerivedSets != null && stockedGroup.DerivedSets.Count > 0) || splitOf.ContainsKey(a.HeldId)
@@ -511,7 +533,7 @@ namespace ChefBot
                 float score = 0;
                 if (a.Held == Entity.Null) score += 1;
                 var np = near ?? MyPos;
-                if (!abstractMode && requireFree && cur != null && cur.Role == BotRole.Cook)
+                if (!abstractMode && requireFree && cur != null && (cur.Role == BotRole.Cook || Helping))
                 {
                     int steps = CookWalkSteps(a);
                     if (steps < 0) continue;

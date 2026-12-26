@@ -5,6 +5,17 @@ using System.Linq;
 namespace ChefBot
 {
     // Keep the last missed counter as a fallback when there is no other plate.
+    internal static class PutDown
+    {
+        // The nearest spot this bot can really walk to. steps < 0 = no way there. A spot that failed is not chosen again.
+        internal static T Next<T>(IEnumerable<T> spots, System.Func<T, int> steps, ICollection<T> tried)
+            => spots.Where(s => !tried.Contains(s)).Select(s => new { Spot = s, Steps = steps(s) }).Where(s => s.Steps >= 0)
+                .OrderBy(s => s.Steps).Select(s => s.Spot).FirstOrDefault();
+        // A neighbour's item came along: something else is in the hand and it did not come from where we reached for.
+        internal static bool Mistaken<T>(T held, T wanted, T from, T reached, T none) where T : System.IEquatable<T>
+            => !held.Equals(none) && !held.Equals(wanted) && !from.Equals(none) && !from.Equals(reached);
+    }
+
     internal sealed class PickupRetry<T>
     {
         readonly Dictionary<int, (T source, float until)> recent = new Dictionary<int, (T, float)>();

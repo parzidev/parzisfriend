@@ -29,6 +29,12 @@ internal static class MealMatchTests
             1, 10, 0, new[]{20}, new int[0]));
         Check("recovery requires exact doneness", !MealMatch.SameOrder(1, 10, 0, new[]{20}, new[]{30},
             1, 10, 0, new[]{21}, new[]{30}));
+        // The waiter with the soup pot: the nearest counter was behind the wall.
+        var ways = new Dictionary<string, int> { { "behind the wall", -1 }, { "near", 3 }, { "far", 6 } }; var failed = new List<string>();
+        Check("a counter it can walk to", PutDown.Next(ways.Keys, s => ways[s], failed) == "near"); failed.Add("near");
+        Check("then the next one", PutDown.Next(ways.Keys, s => ways[s], failed) == "far"); failed.Add("far");
+        Check("nothing left", PutDown.Next(ways.Keys, s => ways[s], failed) == null);
+        Check("pot of the neighbour counter", PutDown.Mistaken(130, 88, 246, 247, 0) && !PutDown.Mistaken(88, 88, 247, 247, 0) && !PutDown.Mistaken(130, 88, 247, 247, 0) && !PutDown.Mistaken(0, 88, 0, 247, 0));
         Check("empty hand grabs aimed plate", PickupRetry<int>.CanPress(true,true,true,true));
         Check("never put a late pickup back", !PickupRetry<int>.CanPress(false,true,true,true));
         Check("moved plate", !PickupRetry<int>.CanPress(true,false,true,true));

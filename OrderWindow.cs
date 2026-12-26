@@ -14,11 +14,11 @@ namespace ChefBot
         sealed class WindowTrial
         {
             internal Entity First, Second;
-            internal int Action, Agent;
+            internal int Action, Agent, Door;
             internal float[] State;
             internal string Summary;
             internal float FirstStart, SecondStart, FirstMin, SecondMin, Elapsed, RetryAfter;
-            internal bool Admitted, FirstDone, SecondDone, Prompting;
+            internal bool Tight, Admitted, FirstDone, SecondDone, Prompting;
             internal Dictionary<Entity, Entity> HumanHands;
         }
         // Only a prompt in progress or an unresolved wait blocks another decision.
@@ -59,6 +59,25 @@ namespace ChefBot
             }
         }
         string windowLast = "none";
+        float DoorPatience() => waitingAtDoor > 0 && doorMarker != Entity.Null ? WindowPatience(doorMarker) : -1;
+        int DoorPressure() => OrderWindowPolicy.Door(waitingAtDoor, DoorPatience());
+        // With people outside the choice is measured together with their waiting; without them the old experience decides.
+        bool WindowTight(Entity candidate)
+        {
+            var meals = OpenMeals(); var ready = ReadyMeals(meals);
+            int unplated = Enumerable.Range(0, meals.Count).Count(i => !ready.ContainsKey(i) && !NoPlating(meals[i]));
+            return OrderWindowPolicy.Tight(unplated, TablePartySize(candidate), Appls.Count(p => HeldBy(p.E) == Entity.Null && ReachableMealPass(p)));
+        }
+        int ChooseWindow(float[] state, int door, bool tight)
+        {
+            if (door == 0 && !tight) return OrderWindowPolicy.Choose(orderWindow, state, dutyRandom.NextDouble(), dutyRandom.NextDouble());
+            var ways = new[] { "open", "wait" }; int tables = ServerOpenGroups().Count; string context = OrderWindowPolicy.DoorContext(door, tables, tight);
+            int action = Methods().Choose(context, ways, Methods().OnSameLevel(context, ways, OrderWindowPolicy.DoorPrior(door, tight, tables)), door >= 3 ? 0 : .5);
+            Remember(context, ways[action]);
+            waitTrials.Add(new WaitTrial { Context = context, Way = ways[action], At = Now, Waited = orderWait, Stood = Stood(cur.Index), Owner = cur.Index });
+            Log("ORDER_WINDOW door=" + waitingAtDoor + " open tables=" + tables + (tight ? " pass tight" : "") + " patience=" + DoorPatience().ToString("F2") + " " + ways[action] + " " + string.Join("; ", Methods().Lines(context)));
+            return action;
+        }
 
         float WindowPatience(Entity group)
         {
@@ -97,6 +116,11 @@ namespace ChefBot
         {
             if (!WindowWorkloadSafe()) return false;
             var waiting = windowTrials.FirstOrDefault(t => t.Second == candidate && !t.Admitted);
+            if (waiting != null && waiting.Action == OrderWindowPolicy.Wait && !waiting.FirstDone && (DoorPressure() > waiting.Door || (waiting.Tight && !WindowTight(candidate))))
+            {
+                // The queue outside got worse since, or the pass has room again: the old answer no longer counts.
+                windowChoices.Remove((waiting.First, candidate)); CancelOrderWindow(waiting); waiting = null;
+            }
             if (waiting != null)
             {
                 if (Now < waiting.RetryAfter || (waiting.Action == OrderWindowPolicy.Wait && !waiting.FirstDone)) return false;
@@ -125,10 +149,10 @@ namespace ChefBot
             }
             var state = OrderWindowPolicy.State(a, b, meals.Count(o => o.Group == first),
                 party, path.Count, ready, meals.Count);
-            bool freshChoice = !windowChoices.TryGetValue((first, candidate), out int action);
+            bool tight = WindowTight(candidate), freshChoice = !windowChoices.TryGetValue((first, candidate), out int action);
             if (freshChoice)
-                windowChoices[(first, candidate)] = action = OrderWindowPolicy.Choose(orderWindow, state, dutyRandom.NextDouble(), dutyRandom.NextDouble());
-            windowTrial = new WindowTrial { First = first, Second = candidate, Action = action, Agent = cur.Index,
+                windowChoices[(first, candidate)] = action = ChooseWindow(state, DoorPressure(), tight);
+            windowTrial = new WindowTrial { First = first, Second = candidate, Action = action, Agent = cur.Index, Door = DoorPressure(), Tight = tight,
                 State = state, FirstStart = a, SecondStart = b, FirstMin = a, SecondMin = b, HumanHands = WindowHumanHands() };
             windowTrials.Add(windowTrial);
             windowLast = "first=" + first.Index + " second=" + candidate.Index

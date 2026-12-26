@@ -4,6 +4,7 @@ namespace ChefBot
     {
         public static bool Bag(int id) => id == -1660145659 || id == 895813906;
         public static bool Remains(int id) => id == 348289471 || id == -1527669626;
+        public static bool Burnt(int id) => id == -1960690485 || id == -263299406;
         // Only disposable items. Burned pans, tins and trays have a recovery recipe.
         public static bool Scrap(int id)
         {

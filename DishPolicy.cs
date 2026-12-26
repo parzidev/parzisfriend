@@ -51,6 +51,7 @@ namespace ChefBot
                 + (batch ? Math.Max(0, cycleSeconds - collectSeconds * count) / count : cycleSeconds);
             return .7f / (1 + Math.Max(0, urgent ? first : perPlate) / 4f);
         }
+        internal static double PriorSeconds(float prior) => 4 * (.7 / Math.Max(.01, prior) - 1);
         // A washed plate is worth the same wherever it was washed; what differs is how long it kept the worker busy.
         internal static float WashReward(float handSeconds) => .8f - .05f * Math.Max(0, Math.Min(10, handSeconds));
         float Value(string key)

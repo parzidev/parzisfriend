@@ -25,7 +25,10 @@ namespace ChefBot
             if (coffeeMenu.Count > 0 && coffeeMenu.Count < menu.Count)
                 slot = coffeeMenu.Contains(menuItem) ? 0 : 1 + menu.Where(id => !coffeeMenu.Contains(id)).ToList().IndexOf(menuItem);
             else slot = menu.IndexOf(menuItem);
-            return slot < 0 || cooks[slot % cooks.Count] == cur;
+            if (slot < 0 || cooks[slot % cooks.Count] == cur) return true;
+            // Its own cook is busy with another dish while guests wait for this one: whoever is free may take it.
+            return historyDay && !ClaimedByOther(AutomaticMealClaim(menuItem)) && OpenMeals().Any(o => o.ItemId == menuItem)
+                && menu.Any(d => d != menuItem && ClaimedByOther(AutomaticMealClaim(d)));
         }
 
         static bool IsCoffeeMenuItem(int item) => item == -1293050650
@@ -109,6 +112,38 @@ namespace ChefBot
         string MealClaim(Order order) => "meal-production:" + MealVariant(order);
         string MealStockClaim(Entity entity) => "meal-stock:" + entity.Index + ":" + entity.Version;
 
+        // Allocate each physical meal once, in service order; table meals already belong to their customers.
+        Dictionary<int, Entity> ReadyMeals(List<Order> orders)
+        {
+            var stock = new HashSet<Entity>(Appls.Where(a => a.HasHolder && !a.IsTable && !ServerBuffet(a))
+                .Select(a => HeldBy(a.E)).Where(e => e != Entity.Null));
+            foreach (var agent in agents.Where(a => !a.RemoveMe && a.Me != Entity.Null))
+            {
+                var held = HeldBy(agent.Me);
+                if (held != Entity.Null) stock.Add(held);
+            }
+            var allocated = new Dictionary<int, Entity>();
+            for (int i = 0; i < orders.Count; i++)
+            {
+                var ready = stock.FirstOrDefault(e => MealMatches(orders[i], e));
+                if (ready == Entity.Null) continue;
+                stock.Remove(ready); allocated[i] = ready;
+            }
+            // What is left in a pot on the pass is served from there.
+            var left = new Dictionary<Entity, int>();
+            for (int i = 0; i < orders.Count; i++)
+            {
+                if (allocated.ContainsKey(i) || !NoPlating(orders[i])) continue;
+                foreach (var pot in PotsOnPass(orders[i].ItemId).Select(a => HeldBy(a.E)))
+                {
+                    if (!left.TryGetValue(pot, out int n)) n = PortionsLeft(pot);
+                    if (n <= 0) continue;
+                    left[pot] = n - 1; allocated[i] = pot; break;
+                }
+            }
+            return allocated;
+        }
+
         IEnumerable<int> PrepareOpenMeal()
         {
             R = false;
@@ -128,26 +163,9 @@ namespace ChefBot
                 R = true;
                 yield break;
             }
-            // Allocate each physical meal once; table meals already belong to their customers.
-            var stock = new HashSet<Entity>(Appls.Where(a => a.HasHolder && !a.IsTable && !ServerBuffet(a))
-                .Select(a => HeldBy(a.E)).Where(e => e != Entity.Null));
-            foreach (var agent in agents.Where(a => !a.RemoveMe && a.Me != Entity.Null))
-            {
-                var held = HeldBy(agent.Me);
-                if (held != Entity.Null) stock.Add(held);
-            }
-            var plan = new PortionPlan<string>();
+            var allocated = ReadyMeals(orders); var plan = new PortionPlan<string>();
             foreach (var order in orders) plan.Demand(MealVariant(order));
-            // Allocate in service priority order; a physical item covers one demand only.
-            var allocated = new Dictionary<int, Entity>();
-            for (int i = 0; i < orders.Count; i++)
-            {
-                var ready = stock.FirstOrDefault(e => MealMatches(orders[i], e));
-                if (ready == Entity.Null) continue;
-                stock.Remove(ready);
-                allocated[i] = ready;
-                plan.Supply(MealVariant(orders[i]));
-            }
+            foreach (int i in allocated.Keys) plan.Supply(MealVariant(orders[i]));
             foreach (var step in CookAhead(orders, allocated)) yield return step;
             if (R) yield break;
             var sequence = PrepSequenceOrder(orders, allocated);
@@ -232,6 +250,10 @@ namespace ChefBot
                         && !ClaimedByOther(MealStockClaim(a.E)));
                 }
                 if (pass == null) { cookRetryAfter[key] = Now + 2f; R = true; yield break; }
+                // Nothing to plate: the whole pot goes to the pass, the waiter takes the portions.
+                bool whole = readySource == null && root.Kind == NK.Split && root.Child != null && NoPlating(order)
+                    && PortionsOf(root.Child.Item, order.ItemId) && PortionPass(root.Child.Item) != null;
+                if (whole) root = root.Child;
                 if (passCandidates.Count == 0) passCandidates.Add(pass);
                 CookTurn cookTurn;
                 pass = ChooseCookPass(passCandidates, order, orders.Count, out cookTurn);
@@ -260,8 +282,15 @@ namespace ChefBot
                     }
                     else
                     {
-                        platingJobs[cur.Index] = new PlatingJob { Root = root, Order = order, Pass = pass.E };
+                        if (!whole) platingJobs[cur.Index] = new PlatingJob { Root = root, Order = order, Pass = pass.E };
                         foreach (var step in ExecHand(root, 0)) yield return step;
+                    }
+                    if (whole)
+                    {
+                        if (R && ItemId(MyHeld()) == root.Item && HeldBy(pass.E) == Entity.Null) foreach (var step in PutOn(pass.E)) yield return step;
+                        handedOff = MyHeld() == Entity.Null && HeldIdOf(pass.E) == root.Item;
+                        Log("PASS whole " + Dump.Name(root.Item) + " ok=" + handedOff + " portions=" + PortionsLeft(HeldBy(pass.E)));
+                        R = true; yield break;
                     }
                     if (R && MyHeld() == Entity.Null && MealMatches(order, HeldBy(pass.E)))
                     {
@@ -287,7 +316,7 @@ namespace ChefBot
                     if (handedOff) JobReward(cur.Index, .25f);
                     FinishPlating(handedOff);
                     FinishCookPass(cookTurn, handedOff);
-                    FinishPrepSequence(order, handedOff ? HeldBy(pass.E) : Entity.Null);
+                    if (whole) prepTrials.Remove(cur.Index); else FinishPrepSequence(order, handedOff ? HeldBy(pass.E) : Entity.Null);
                     if (!handedOff) cookRetryAfter[key] = Now + 2f;
                     Reserved.Clear(); Release(key); Release(automaticKey); Release(MealStockClaim(pass.E));
                 }
@@ -346,7 +375,10 @@ namespace ChefBot
                 {
                     body.Grab = false;
                     body.MoveWorld = UnityEngine.Vector2.zero;
+                    // Two still frames: the game picks the target anew on the press, so nobody may still be sliding.
                     yield return 0;
+                    yield return 0;
+                    NoteNeighbours();
                     if (MyHeld() != Entity.Null || HeldBy(source.E) != item || !MealStillOpen(order)
                         || !HasServingSpace(order.Group) || PlatingBusy(source.E) || ClaimedByOther(MealStockClaim(item))) break;
                     if (attempt > 0 || !FaceMatches(source.E))
@@ -372,6 +404,7 @@ namespace ChefBot
                 }
             }
             finally { body.Grab = false; body.MoveWorld = UnityEngine.Vector2.zero; }
+            foreach (var step in PutBackMistake(source.E, item)) yield return step;
             R = MyHeld() == item;
         }
 

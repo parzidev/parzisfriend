@@ -32,6 +32,18 @@ namespace ChefBot
             w.N++; w.Sum += cost; w.Square += cost * cost;
             if (ok) { w.Good++; w.GoodTime += seconds; }
         }
+        // Something that came out later: this way was part of what went wrong. No new try, only a worse result for the old one.
+        internal void Blame(string context, string way, double cost)
+        {
+            if (double.IsNaN(cost) || double.IsInfinity(cost) || cost <= 0) return;
+            var w = Find(context, way); if (w == null || w.N <= 0) { Observe(context, way, cost, true); return; }
+            double old = w.Sum / w.N; w.Sum += cost; w.Square += 2 * old * cost + cost * cost;
+        }
+        // A choice right before a table was lost had more to do with it than one long before.
+        internal static double Share(double age, double reach) => age < 0 || age >= reach ? 0 : 1 - age / reach;
+        // Waiting is not the same for everybody: a guest who is about to leave weighs several fresh ones.
+        internal static float Urgency(float patience) => 1 + 3 * (1 - Math.Max(0, Math.Min(1, patience))) * (1 - Math.Max(0, Math.Min(1, patience)));
+
         // The cheapest way, giving credit to ways that are still uncertain. prior = best guess before anything was seen.
         internal int Choose(string context, IList<string> ways, IList<double> prior, double curiosity = 1)
         {
@@ -78,6 +90,30 @@ namespace ChefBot
             .Select(c => c.Key + " " + string.Join(" ", c.Value.OrderByDescending(w => w.Value.N).Select(w => w.Key + "=" + (w.Value.Sum / Math.Max(.001, w.Value.N)).ToString("F1", CultureInfo.InvariantCulture)
                 + "s/n" + w.Value.N.ToString("F1", CultureInfo.InvariantCulture) + "/ok" + (100 * w.Value.Good / Math.Max(.001, w.Value.N)).ToString("F0", CultureInfo.InvariantCulture) + "%")));
 
+        // After a day that was not finished. The best way of each question keeps its result in full. A new way that was slower or
+        // mostly failed is not kept as experience: only a faint note stays, so it is neither used nor tried again at once.
+        // before = the memory of that morning; what was known then keeps following the measurements.
+        internal int KeepEfficient(MethodMemory before)
+        {
+            const double Note = .6; int faded = 0;
+            foreach (var c in all)
+            {
+                double best = c.Value.Values.Where(w => w.N >= .5 && w.Good / w.N >= .5).Select(w => w.Sum / w.N).DefaultIfEmpty(double.MaxValue).Min();
+                foreach (var p in c.Value)
+                {
+                    var w = p.Value; if (w.N <= Note || before.Find(c.Key, p.Key) != null) continue;
+                    if (w.Good / w.N >= .5 && w.Sum / w.N <= best + 1e-9) continue;
+                    double s = Note / w.N; w.N *= s; w.Sum *= s; w.Square *= s; w.Good *= s; w.GoodTime *= s; faded++;
+                }
+            }
+            return faded;
+        }
+        internal MethodMemory Copy()
+        {
+            var m = new MethodMemory();
+            foreach (var c in all) m.all[c.Key] = c.Value.ToDictionary(w => w.Key, w => new Way { N = w.Value.N, Sum = w.Value.Sum, Square = w.Value.Square, Good = w.Value.Good, GoodTime = w.Value.GoodTime });
+            return m;
+        }
         // Experience from another kitchen counts for less, so new results overrule it quickly.
         internal void Weaken(double share)
         { foreach (var ways in all.Values) foreach (var w in ways.Values) { w.N *= share; w.Sum *= share; w.Square *= share; w.Good *= share; w.GoodTime *= share; } }

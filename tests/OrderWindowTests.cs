@@ -68,6 +68,19 @@ namespace ChefBot
                 var restored=new TrainingNet(); restored.Load(path);
                 Check(OrderWindowPolicy.Choose(restored,state,.99,0)==0,"persisted feedback controls next decision");
             } finally { System.IO.File.Delete(path); }
+            // 25 December: the waiter stood 40 seconds while two groups waited outside, and that lost the day.
+            Check(OrderWindowPolicy.Door(0,.1f)==0 && OrderWindowPolicy.Door(2,.9f)==1 && OrderWindowPolicy.Door(2,.6f)==2 && OrderWindowPolicy.Door(2,.2f)==3 && OrderWindowPolicy.Door(1,-1)==1,"the queue outside is seen");
+            Check(OrderWindowPolicy.Tight(2,2,3) && !OrderWindowPolicy.Tight(1,2,3) && OrderWindowPolicy.Tight(0,2,1),"half orders must still fit on the pass");
+            { var full=new MethodMemory(); var two=new[]{"open","wait"}; string c=OrderWindowPolicy.DoorContext(0,3,true);
+              Check(full.Choose(c,two,OrderWindowPolicy.DoorPrior(0,true,3),0)==1,"no fourth order on a full pass");
+              Check(full.Choose(OrderWindowPolicy.DoorContext(3,3,true),two,OrderWindowPolicy.DoorPrior(3,true,3),0)==0,"but a queue about to leave comes first");
+              for(int i=0;i<4;i++){ full.Observe(c,"wait",60,true); full.Observe(c,"open",5,true); }
+              Check(full.Choose(c,two,OrderWindowPolicy.DoorPrior(0,true,3),0)==0,"and the results decide"); }
+            var seen=new MethodMemory(); var ways=new[]{"open","wait"}; string door=OrderWindowPolicy.DoorContext(3,2);
+            Check(seen.Choose(door,ways,OrderWindowPolicy.DoorPrior(3),0)==0,"first guess is to take the order");
+            for(int i=0;i<4;i++){seen.Observe(door,"open",90,true);seen.Observe(door,"wait",50,true);}
+            Check(seen.Choose(door,ways,OrderWindowPolicy.DoorPrior(3),0)==1,"but the results decide");
+            seen.Blame(door,"wait",60*4); Check(seen.Choose(door,ways,OrderWindowPolicy.DoorPrior(3),0)==0,"a lost queue changes it again");
             Console.WriteLine("PASS: "+checks+" order timing checks");
         }
     }

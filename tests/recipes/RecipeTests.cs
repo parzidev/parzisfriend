@@ -19,6 +19,31 @@ namespace ChefBot
             solved = false; var plan = Plan(Pot, new HashSet<int>(), 0); Appls.Clear(); solved = false;
             return plan == null ? "none" : plan.Kind.ToString();
         }
+        // All pots taken; the order is spaghetti bolognese. Returns the food given up for a pot.
+        internal string TestFullPots(int stackLeft, int openPortion, params int[] counters)
+        {
+            const int Pot = -486398094; Appls.Clear(); int n = 2;
+            Appls.Add(new Appl { E = new Unity.Entities.Entity { Index = 1 }, IsProvider = true, Prov = new Kitchen.CItemProvider { ProvidedItem = Pot, Available = stackLeft, Maximum = 3, ProvidedComponents = new KitchenData.ItemList() } });
+            foreach (int c in counters) Appls.Add(new Appl { E = new Unity.Entities.Entity { Index = n++ }, HasHolder = true, HeldId = c });
+            orderWanted = new HashSet<int> { 778957913, -1640088321 }; TestOpen = openPortion; solved = false;
+            try { var plan = Plan(Pot, new HashSet<int>(), 0); return plan == null ? "none" : plan.Kind != NK.Empty ? plan.Kind.ToString() : plan.Child.Item + "@" + plan.Child.Holder.Index; }
+            finally { orderWanted = null; TestOpen = 0; Appls.Clear(); solved = false; }
+        }
+        // Every pot holds food that is ordered. Planned as usual, and with the pot that will come free.
+        internal string TestPotLater(int stackLeft)
+        {
+            const int Pot = -486398094, Soup = -1284423669, Portion = 1684936685; string Of(bool later)
+            {
+                vesselsReturn = later; solved = false;
+                try { var plan = Plan(Pot, new HashSet<int>(), 0); return plan == null ? "none" : LacksVessel(plan) ? "later" : plan.Kind.ToString(); }
+                finally { vesselsReturn = false; solved = false; }
+            }
+            Appls.Clear();
+            Appls.Add(new Appl { E = new Unity.Entities.Entity { Index = 1 }, IsProvider = true, Prov = new Kitchen.CItemProvider { ProvidedItem = Pot, Available = stackLeft, Maximum = 3, ProvidedComponents = new KitchenData.ItemList() } });
+            Appls.Add(new Appl { E = new Unity.Entities.Entity { Index = 2 }, HasHolder = true, HeldId = Soup });
+            orderWanted = new HashSet<int> { 778957913, -1640088321 }; TestOpen = Portion;
+            try { return Of(false) + "," + Of(true); } finally { orderWanted = null; TestOpen = 0; Appls.Clear(); solved = false; }
+        }
         internal bool TestSame(int item) { BuildIndexes(); return Data.TryGet<Item>(item, out var i) && SameEveryTime(i); }
         internal static bool TestStocked(int left, int most) => Stocked(new Kitchen.CItemProvider { ProvidedItem = 1, Available = left, Maximum = most });
         internal Node TestOrder(int item, List<int> comps)
@@ -115,7 +140,7 @@ namespace ChefBot
         }
         static int Main(string[] a)
         {
-            GameData.Load(a[0]);
+            GameData.Load(a[0]); ChefBotSystem.SolveChecked = true;
             var bot = new ChefBotSystem();
             if (a.Length > 1) { Dump.Dir = a[1]; bot.WriteCookbook(); Console.WriteLine(ChefBotSystem.LastLog); }
             int wrong = 0; void Expect(bool good, string what) { if (!good) { wrong++; Console.WriteLine("FAIL " + what); } }
@@ -124,6 +149,13 @@ namespace ChefBot
             Expect((way = bot.TestPot(1, UsedSoup)) == "Fetch", "a clean pot comes first: " + way);
             Expect((way = bot.TestPot(0, UsedSoup)) == "Empty", "a used pot is emptied when the stack is out: " + way);
             Expect((way = bot.TestPot(0, 0)) == "none", "no pot from an empty stack: " + way);
+            const int Pasta = -748726515, Soup = -1284423669, SoupPortion = 1684936685;
+            Expect((way = bot.TestFullPots(1, 0, Pasta, Pasta)) == "Fetch", "no food is thrown away while a pot is left: " + way);
+            Expect((way = bot.TestFullPots(0, SoupPortion, Pasta, Pasta, Soup)).StartsWith(Pasta + "@"), "the second pot of pasta makes room: " + way);
+            Expect((way = bot.TestFullPots(0, 0, Pasta, Soup)) == Soup + "@3", "soup nobody ordered makes room, the pasta stays: " + way);
+            Expect((way = bot.TestFullPots(0, SoupPortion, Pasta, Soup)) == "none", "food guests wait for is kept: " + way);
+            Expect((way = bot.TestPotLater(0)) == "none,later", "without a pot the rest of the dish can still begin: " + way);
+            Expect((way = bot.TestPotLater(1)) == "Fetch,Fetch", "a pot that is there is used: " + way);
             Expect(bot.TestSame(-1089548751), "a pot of bolognese left over serves the next order");
             Expect(!bot.TestSame(-1196800934), "a pizza with its own toppings does not");
             Console.WriteLine("kitchen checks wrong=" + wrong);
@@ -172,6 +204,8 @@ namespace ChefBot
             Console.WriteLine("pots watched=" + bot.TestHobs);
             Console.WriteLine("portioned foods covered=" + bot.TestTaken.Count);
             foreach (var w in ChefBotSystem.Warnings) Console.WriteLine(w);
+            Expect(ChefBotSystem.SolveCount > 100 && ChefBotSystem.SolveWrong == 0, "the short way to plan gives other results: " + ChefBotSystem.SolveWrong + " of " + ChefBotSystem.SolveCount);
+            Console.WriteLine("plans compared=" + ChefBotSystem.SolveCount + " different=" + ChefBotSystem.SolveWrong + " average=" + (ChefBotSystem.SolveMs / Math.Max(1, ChefBotSystem.SolveCount)).ToString("F2") + "ms before=" + (ChefBotSystem.SolveOldMs / Math.Max(1, ChefBotSystem.SolveCount)).ToString("F2") + "ms");
             Console.WriteLine("orders ok=" + ok + " failed=" + bad + " items failed=" + failed.Count);
             return bad == 0 ? 0 : 1;
         }

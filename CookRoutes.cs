@@ -10,7 +10,17 @@ namespace ChefBot
 {
     public partial class ChefBotSystem
     {
+        // Within one picture nobody moves: the same walk is measured once, however many plans ask for it.
+        readonly Dictionary<Entity, int> stepsNow = new Dictionary<Entity, int>(); int stepsFrame = -1, stepsBot = -1; Vector3 stepsFrom;
         int CookWalkSteps(Appl target)
+        {
+            if (target == null) return -1;
+            int frame = UnityEngine.Time.frameCount, bot = cur == null ? -1 : cur.Index; var here = MyPos;
+            if (frame != stepsFrame || bot != stepsBot || here != stepsFrom) { stepsNow.Clear(); stepsFrame = frame; stepsBot = bot; stepsFrom = here; }
+            if (!stepsNow.TryGetValue(target.E, out int steps)) stepsNow[target.E] = steps = MeasureCookSteps(target);
+            return steps;
+        }
+        int MeasureCookSteps(Appl target)
         {
             if (target == null || !HasInteractionPosition(target.E)) return -1;
             var path = GoPath(new HashSet<Vector2Int>(nav.StandingCells(target.Pos)));

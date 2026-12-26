@@ -233,11 +233,12 @@ namespace ChefBot
         bool ClaimedByOther(string key)
         {
             if (cur == null) return false;
-            return claims.TryGetValue(key, out var c) && c.agent != cur.Index && Now - c.time < 150f && agents.Any(a => a.Index == c.agent);
+            return claims.TryGetValue(key, out var c) && c.agent != cur.Index && !SharedPot(key, c.agent) && Now - c.time < 150f && agents.Any(a => a.Index == c.agent);
         }
 
         void ClearClaims(int agentIndex)
         {
+            helpFor.Remove(agentIndex);
             foreach (var key in claims.Where(pair => pair.Value.agent == agentIndex).Select(pair => pair.Key).ToArray())
                 claims.Remove(key);
         }

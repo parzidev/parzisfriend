@@ -141,10 +141,17 @@ namespace ChefBot
                     + " updates=" + dishPolicy.Updates);
             }
         }
-        sealed class WashChoice { internal int Owner; internal string State, Action; internal float At, Paused, Hands; }
+        sealed class WashChoice { internal int Owner; internal string State, Action, Context, Way; internal float At, Paused, Hands; }
         readonly Dictionary<Entity, WashChoice> sinkChoices = new Dictionary<Entity, WashChoice>();
         readonly Dictionary<Entity, List<WashChoice>> machineLoads = new Dictionary<Entity, List<WashChoice>>();
         float HandsBusy(WashChoice c) => Now - c.At - (pausedTotal - c.Paused);
+        // What a station cost: the seconds it kept the worker busy, or until the plate was clean while plates are short.
+        void WashMeasured(WashChoice c, float hands)
+        {
+            if (c.Context == null) return;
+            Methods().Observe(c.Context, c.Way, c.Context == "wash:short" ? HandsBusy(c) : hands, true); SaveMethods();
+            Log("DISH measured " + string.Join("; ", Methods().Lines(c.Context)));
+        }
         // A machine swallows the plates and finishes alone, so its result is read from the machine itself.
         void CreditMachines()
         {
@@ -157,6 +164,7 @@ namespace ChefBot
                     {
                         dishPolicy.Observe(c.Owner, .8f, Now);
                         dishPolicy.Complete(c.State, c.Action, DishPolicy.WashReward(c.Hands));
+                        WashMeasured(c, c.Hands);
                     }
                     Log("DISH machine finished plates=" + machineLoads[washer].Count + " hands=" + machineLoads[washer].Average(c => c.Hands).ToString("F1") + "s each");
                 }
@@ -171,6 +179,7 @@ namespace ChefBot
                 if (CleanIds().Contains(ItemId(plate)))
                 {
                     dishPolicy.Complete(wash.State, wash.Action, DishPolicy.WashReward(HandsBusy(wash)));
+                    WashMeasured(wash, HandsBusy(wash));
                     Log("DISH sink finished hands=" + HandsBusy(wash).ToString("F1") + "s");
                 }
             }
@@ -214,7 +223,7 @@ namespace ChefBot
         { if (cur != null && wayTrials.TryGetValue(cur.Index, out var trial)) { wayTrials.Remove(cur.Index); EndWay(trial, done); } }
         IEnumerable<int> LearnedDishGo(Appl target)
         {
-            float began = Now, paused = pausedTotal;
+            float began = Now, paused = pausedTotal, unclear = -1;
             while (true)
             {
                 var visited = new HashSet<UnityEngine.Vector2Int> { Nav.Cell(MyPos) };
@@ -229,7 +238,15 @@ namespace ChefBot
                 bool empty = MyHeld() == Entity.Null;   // without a plate the trip itself is all there is to judge
                 if (!stuck && R) { if (empty) PlateWayEnds(true); yield break; }
                 R = false; if (Now - began - (pausedTotal - paused) > 20f) yield break;
-                var other = InTheWay(target, out _); if (other == null) yield break;
+                var other = InTheWay(target, out var open);
+                if (other == null)
+                {
+                    // Shut for a moment by a guest or somebody passing: look again before giving the station up.
+                    if (unclear < 0) unclear = Now;
+                    if (open == null || Now - unclear > 3f) yield break;
+                    foreach (var step in Pause(.25f)) yield return step;
+                    R = false; continue;
+                }
                 // One question per trip: its answer is only judged once the plate is where it belongs.
                 if (!wayTrials.TryGetValue(cur.Index, out var trial)) wayTrials[cur.Index] = trial = BeginWay(other, "washer", MyHeld() != Entity.Null);
                 trial.Other = other;
@@ -250,15 +267,15 @@ namespace ChefBot
                 && WasherReady(a))
                 || (a.IsSink && dirtyIds.Contains(a.HeldId)
                     && (!GameData.Main.ProcessesView.GetRelevantProcess(a.HeldId, a.Id, out var pair) || (!pair.IsBad && !pair.IsAutomatic)))));
-        IEnumerable<int> LearnedDishDeposit(Entity source, int dirty, Appl recoveryTarget = null)
+        IEnumerable<int> LearnedDishDeposit(Entity source, int dirty, HashSet<Entity> only = null)
         {
             var plate = MyHeld();
-            var choices = WaiterRank(Appls.Where(a => DishRouteReady(a)).Where(a => recoveryTarget != null
-                    ? a.E == recoveryTarget.E && CanWashAt(a, dirty)
+            var choices = WaiterRank(Appls.Where(a => DishRouteReady(a)).Where(a => only != null
+                    ? only.Contains(a.E) && CanWashAt(a, dirty)
                     : CanWashAt(a, dirty) || (a.E != source && DishBuffer(a, dirty, plate)))
                 .OrderBy(a => (a.Pos - MyPos).sqrMagnitude)).ToList();
             // Someone standing in the aisle for a moment does not make the machine disappear.
-            Appl blocked = recoveryTarget != null || choices.Any(BulkWasher) ? null : Appls.FirstOrDefault(a => BulkWasher(a) && CanWashAt(a, dirty) && DishRouteReady(a)
+            Appl blocked = only != null || choices.Any(BulkWasher) ? null : Appls.FirstOrDefault(a => BulkWasher(a) && CanWashAt(a, dirty) && DishRouteReady(a)
                 && nav.Path(MyPos, new HashSet<UnityEngine.Vector2Int>(nav.StandingCells(a.Pos)), occupiedSeats) != null);
             if (blocked != null) choices.Add(blocked);
             // Among free counters, take the one that costs the team least by experience.
@@ -312,12 +329,22 @@ namespace ChefBot
             string state = DishState("deposit") + ":dirty" + Math.Min(4, reachableDirty)
                 + ":in" + incoming + ":stock" + Math.Min(4, clean) + ":demand" + Math.Min(4, demand)
                 + ":" + string.Join(";", contexts.OrderBy(x => x));
-            var action = dishPolicy.Choose(state, initial.Keys.ToArray(), initial,
+            // Sink or machine is one question everywhere; asked per distance and load it would be new every time and never learned.
+            var stations = groups.Where(g => CanWashAt(g.First(), dirty)).ToList(); string action, washContext = null, washWay = null;
+            if (stations.Count > 0)
+            {
+                washContext = clean == 0 || clean < demand ? "wash:short" : "wash:enough";
+                var ways = stations.Select(g => BulkWasher(g.First()) ? "machine" + (g.First().Id == -823922901 ? "" : g.First().Id.ToString()) : "sink" + (g.First().Id == -266993023 ? "" : g.First().Id.ToString())).ToList();
+                int pick = Methods().Choose(washContext, ways, stations.Select(g => DishPolicy.PriorSeconds(initial[g.Key])).ToList(), .5);
+                action = stations[pick].Key; washWay = ways[pick];
+                Log("DISH learned " + washContext + " -> " + washWay + " " + string.Join("; ", Methods().Lines(washContext)));
+            }
+            else action = dishPolicy.Choose(state, initial.Keys.ToArray(), initial,
                 dutyRandom.NextDouble(), dutyRandom.NextDouble());
             dishPolicy.Begin(cur.Index, state, action, Now);
             dishDisplayAction = "deposit: " + action;
             Log("DISH choice action=" + action + " state=" + state);
-            var wash = new WashChoice { Owner = cur.Index, State = state, Action = action, At = Now, Paused = pausedTotal };
+            var wash = new WashChoice { Owner = cur.Index, State = state, Action = action, At = Now, Paused = pausedTotal, Context = washContext, Way = washWay };
             if (action == "wait")
             {
                 float waitFrom = Now; bool freed = false;
@@ -345,7 +372,7 @@ namespace ChefBot
                 float routeStarted = Now;
                 if (LiveLearningActive)
                 { foreach (var step in LearnedDishGo(target)) yield return step; }
-                else if (recoveryTarget != null)
+                else if (only != null)
                 { foreach (var step in Go(target.E, 3f)) yield return step; }
                 else
                 { foreach (var step in WaiterGo(target)) yield return step; }

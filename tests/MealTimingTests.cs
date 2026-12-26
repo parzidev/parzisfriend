@@ -71,6 +71,10 @@ namespace ChefBot
             groups.Add(877);
             Check(MealTimingPolicy.FinishFirst(groups, g => g, g => true).Count == 2, "lowest patience among two started groups");
             Check(MealTimingPolicy.FinishFirst(groups, g => g, g => false).Count == 3, "ordinary planning before first delivery");
+            var seen = MealTimingPolicy.StartedFirst(new System.Collections.Generic.List<int> { 130, 877, 5, 877 }, g => g, g => g == 877);
+            Check(string.Join(",", seen) == "877,877,130,5", "the cook works for the half served table first and still sees the others");
+            Check(MealTimingPolicy.StaysWith(true,false,false,1,true) && !MealTimingPolicy.StaysWith(true,false,false,0,true) && !MealTimingPolicy.StaysWith(true,false,false,1,false), "the waiter stays only while there is food to bring");
+            Check(MealTimingPolicy.StaysWith(true,true,true,0,false) && !MealTimingPolicy.StaysWith(true,true,false,1,true) && !MealTimingPolicy.StaysWith(false,false,false,1,true), "a carried plate goes where it was meant to go");
             Check(MealTimingPolicy.DeliveryRank(false,false,true) < MealTimingPolicy.DeliveryRank(false,false,false), "keep valid assignment");
             var four = MealTimingPolicy.DecisionState(4, 3, .8f, 4, true, 8);
             var twelve = MealTimingPolicy.DecisionState(12, 9, .8f, 12, true, 24);
@@ -162,6 +166,12 @@ namespace ChefBot
                 Check(MealTimingPolicy.Choose(loaded, state) == MealTimingPolicy.Hold, "learned serve bias cannot bypass first-serve gate");
             }
             finally { if (File.Exists(path)) File.Delete(path); }
+            // 25 December: the second soup went to guests who had just sat down, and the table that had waited for two left.
+            var plates = new MethodMemory(); var ways = new[] { "keep", "give" }; string who = MealTimingPolicy.PlateContext(.55f, 2);
+            Check(who == "plate:waiting:several" && MealTimingPolicy.PlateContext(.2f, 1) == "plate:urgent:one", "the situation names no dish");
+            Check(plates.Choose(who, ways, MealTimingPolicy.PlatePrior(.55f), 0) == 0 && plates.Choose("x", ways, MealTimingPolicy.PlatePrior(.95f), 0) == 1, "first guess: kept for whoever has waited");
+            for (int i = 0; i < 5; i++) { plates.Observe(who, "keep", 80, true); plates.Observe(who, "give", 40, true); }
+            Check(plates.Choose(who, ways, MealTimingPolicy.PlatePrior(.55f), 0) == 1, "the results decide");
             Console.WriteLine("PASS: " + checks + " meal timing checks");
         }
     }

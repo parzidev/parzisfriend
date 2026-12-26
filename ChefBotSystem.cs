@@ -67,8 +67,24 @@ namespace ChefBot
 
         protected override void OnUpdate()
         {
+            long began = System.Diagnostics.Stopwatch.GetTimestamp();
             try { Tick(); CheckpointLearning(); }
             catch (Exception ex) { Debug.LogError("[parzisfriend] exception: " + ex); }
+            CountLoad(Milliseconds(began));
+        }
+
+        // How much of each picture the bots take. A stutter shows here together with who was thinking.
+        double loadSum, loadWorst, agentWorst; int loadFrames, loadSlow; float loadAt; string agentSlow = "";
+        static double Milliseconds(long since) => (System.Diagnostics.Stopwatch.GetTimestamp() - since) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+        void CountLoad(double ms)
+        {
+            loadSum += ms; loadFrames++; if (ms > loadWorst) loadWorst = ms; if (ms > 16) loadSlow++;
+            if (Now - loadAt < 10f) return;
+            if (loadAt > 0 && HasSingleton<SLayout>())
+                Log("LOAD frames=" + loadFrames + " in " + (Now - loadAt).ToString("F0") + "s average=" + (loadSum / loadFrames).ToString("F1") + "ms worst=" + loadWorst.ToString("F0")
+                    + "ms over16ms=" + loadSlow + (agentSlow.Length > 0 ? " slowest " + agentSlow + " " + agentWorst.ToString("F0") + "ms" : "")
+                    + " plans=" + SolveCount + " " + SolveMs.ToString("F0") + "ms"); SolveCount = 0; SolveMs = 0;
+            loadAt = Now; loadSum = loadWorst = agentWorst = 0; loadFrames = loadSlow = 0; agentSlow = "";
         }
 
         void ResetServiceTask(BotAgent a)
@@ -167,7 +183,7 @@ namespace ChefBot
 
             foreach (var a in agents.ToList())
             {
-                Enter(a);
+                Enter(a); long began = System.Diagnostics.Stopwatch.GetTimestamp();
                 try { TickAgent(a); }
                 catch (Exception ex)
                 {
@@ -176,7 +192,11 @@ namespace ChefBot
                     ResetServiceTask(a); a.Body.Reset();
                     if (a.Errors > 30) { a.RemoveMe = true; Log(a.Name + " removed after too many errors"); }
                 }
-                finally { Exit(a); }
+                finally
+                {
+                    double ms = Milliseconds(began); if (ms > agentWorst) { agentWorst = ms; agentSlow = a.Name + " (" + a.Role + ", " + a.Status + ")"; }
+                    Exit(a);
+                }
             }
             ProcessRemovals();
         }

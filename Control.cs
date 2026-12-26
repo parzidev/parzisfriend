@@ -530,6 +530,10 @@ namespace ChefBot
                 prepList = LongestFirst(prepList);
                 foreach (var step in StockInPieces(prepList)) yield return step;
                 if (R || MyHeld() != Entity.Null) yield break;
+                foreach (var step in SaveFood(15)) yield return step;
+                if (R || MyHeld() != Entity.Null) yield break;
+                foreach (var step in CookParts(15)) yield return step;
+                if (R || MyHeld() != Entity.Null) yield break;
                 prepList = prepList.Where(e => !InPieces(e)).ToList();   // what is still cooking is fetched when it is done
             }
             bool plainMenu = automaticTacos && !prepList.Any(e => e.MenuItem == TacoPrep.Individual
@@ -636,7 +640,7 @@ namespace ChefBot
                 int stock = autoTaco && cookOnly ? tacoPortions[e.Extras.Contains(TacoPrep.Cheese)] : Appls.Count(a => autoTaco
                     ? (!a.IsTable || (!cookOnly && !needsTacoDestination && TacoTableNeeded(a, e.Extras.Contains(TacoPrep.Cheese)))) && a.HeldId == TacoPrep.Tray && TacoPrep.MatchesVariant(a.HeldId, TacoComponents(a.Held), e.Extras.Contains(TacoPrep.Cheese))
                     : (!cookOnly || !a.IsTable) && a.HeldId == e.Item && LooseOk(a) && e.Extras.All(x => ItemHasTopping(a.Held, x)));
-                if (autoTaco && cookOnly ? tacoPlan.Batches(e.Extras.Contains(TacoPrep.Cheese), TacoPrep.PortionsPerTray) == 0 : stock >= e.Want) continue;
+                if (autoTaco && cookOnly ? tacoPlan.Batches(e.Extras.Contains(TacoPrep.Cheese), TacoPrep.PortionsPerTray) == 0 : stock >= e.Want || (!autoTaco && !LeavesVessel(e, prepList))) continue;
 
                 if (autoTaco && cookOnly && waitingTacos.Count > 0)
                 {

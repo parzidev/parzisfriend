@@ -99,6 +99,18 @@ namespace ChefBot
                 }
                 if (clear != null) return clear;
             }
+            // The same for everybody else out there: a guest who sits down behind a bot can shut it in a corner for the whole meal.
+            bool crossing = cur != null && cur.Role == BotRole.Cook && !nav.IsKitchen(MyPos);
+            if (!IsLearningDishwasher && allowed.Count > 0 && (crossing || UsesServiceNavigation))
+            {
+                var seats = new HashSet<Vector2Int>(blocked);
+                foreach (var a in Appls) if (EntityManager.HasComponent<CApplianceChair>(a.E)) seats.Add(Nav.Cell(a.Pos));
+                seats.Remove(Nav.Cell(MyPos));
+                bool inside = !takingOrder && (CleanerWasteNavigation || ServerWashNavigation);
+                List<Vector3> Way(HashSet<Vector2Int> shut) => UsesServiceNavigation ? nav.ServicePath(MyPos, allowed, inside, shut) : nav.Path(MyPos, allowed, shut);
+                var open = Way(seats);
+                if (open != null && (crossing || open.Count <= (Way(blocked)?.Count ?? int.MaxValue - 4) + 4)) return open;
+            }
             if (UsesServiceNavigation) return nav.ServicePath(MyPos, allowed, !takingOrder && (CleanerWasteNavigation || ServerWashNavigation), blocked);
             // A cook already at work must not route out through the dining room.
             if (cur != null && cur.Role == BotRole.Cook && nav.IsKitchen(MyPos) && !toolReturns.Contains(cur.Index))
